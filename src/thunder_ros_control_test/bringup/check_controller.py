@@ -8,7 +8,9 @@
 5. header.stamp 1.5 s in the past, first point at 1 s: warning, the reference jumps onto the trajectory;
 6. header.stamp 10 s in the past, last point at 2 s: rejected (ends in the past);
 7. dense positions only (every 10 ms): the controller fills velocities and accelerations with a cubic spline;
-8. the motion of 2 and back with adaptation on: par_REG must change and stay finite.
+8. the motion of 2 and back with adaptation on: par_REG must change and stay finite;
+9. FollowJointTrajectory (adaptation off): success, cancel, preemption by the topic, goal tolerance violated,
+   goal over the limits rejected;
 Phases 1-6 and 8 give zero velocities at the waypoints (positions only would get the spline, which does not stop).
 Prints the tracking error of each phase.
 """
@@ -20,7 +22,10 @@ import rclpy
 from builtin_interfaces.msg import Duration
 from rclpy.duration import Duration as RclDuration
 from rclpy.parameter import Parameter
-from control_msgs.msg import JointTrajectoryControllerState
+from action_msgs.msg import GoalStatus
+from control_msgs.action import FollowJointTrajectory
+from control_msgs.msg import JointTolerance, JointTrajectoryControllerState
+from rclpy.action import ActionClient
 from rclpy.node import Node
 from std_msgs.msg import Float64MultiArray
 from std_srvs.srv import SetBool
@@ -43,6 +48,7 @@ class Checker(Node):
         self.create_subscription(Float64MultiArray, f'/{controller}/par_REG', self.on_par, 10)
         self.publisher = self.create_publisher(JointTrajectory, f'/{controller}/joint_trajectory', 10)
         self.adaptation = self.create_client(SetBool, f'/{controller}/set_adaptation')
+        self.action = ActionClient(self, FollowJointTrajectory, f'/{controller}/follow_joint_trajectory')
 
     def on_state(self, msg):
         self.state = msg
@@ -57,7 +63,7 @@ class Checker(Node):
         while time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=0.01)
 
-    def send(self, points, stamp_offset=None):
+    def trajectory(self, points, stamp_offset=None):
         msg = JointTrajectory()
         if stamp_offset is not None:   # header.stamp = now + offset [s]
             msg.header.stamp = (self.get_clock().now() + RclDuration(seconds=stamp_offset)).to_msg()
@@ -67,7 +73,33 @@ class Checker(Node):
             if dq is not None:
                 point.velocities = list(dq)
             msg.points.append(point)
-        self.publisher.publish(msg)
+        return msg
+
+    def send(self, points, stamp_offset=None):
+        self.publisher.publish(self.trajectory(points, stamp_offset))
+
+    def wait(self, future, seconds):
+        end = time.monotonic() + seconds
+        while not future.done() and time.monotonic() < end:
+            rclpy.spin_once(self, timeout_sec=0.01)
+        return future.result() if future.done() else None
+
+    def send_goal(self, points, goal_tolerance=None, goal_time=0.0):
+        """Returns the goal handle (None if rejected) and the time it was sent."""
+        goal = FollowJointTrajectory.Goal(trajectory=self.trajectory(points))
+        if goal_tolerance is not None:
+            goal.goal_tolerance = [JointTolerance(name=name, position=goal_tolerance) for name in self.state.joint_names]
+        goal.goal_time_tolerance = duration(goal_time)
+        handle = self.wait(self.action.send_goal_async(goal), 5.0)
+        return (handle if handle is not None and handle.accepted else None), time.monotonic()
+
+    def result(self, handle, seconds):
+        """(status, error_code, error_string, seconds waited) or None on timeout."""
+        start = time.monotonic()
+        response = self.wait(handle.get_result_async(), seconds)
+        if response is None:
+            return None
+        return response.status, response.result.error_code, response.result.error_string, time.monotonic() - start
 
     def phase(self, name, seconds):
         self.errors = []
@@ -141,6 +173,92 @@ def main():
     change = np.abs(node.par - par_before)
     print(f'   par_REG: max |change| {change.max():.3e}, finite: {np.isfinite(node.par).all()}, '
           f'entries changed: {(change > 0).sum()} of {len(change)}')
+
+    # 9. FollowJointTrajectory, adaptation off
+    future = node.adaptation.call_async(SetBool.Request(data=False))
+    rclpy.spin_until_future_complete(node, future)
+    node.action.wait_for_server(timeout_sec=5.0)
+    names = {GoalStatus.STATUS_SUCCEEDED: 'SUCCEEDED', GoalStatus.STATUS_ABORTED: 'ABORTED',
+             GoalStatus.STATUS_CANCELED: 'CANCELED'}
+
+    def show(label, outcome):
+        if outcome is None:
+            print(f'9{label}: no result (timeout)')
+        else:
+            status, code, text, waited = outcome
+            print(f'9{label}: {names.get(status, status)}, error_code {code}, "{text}", result after {waited:.2f} s')
+
+    handle, _ = node.send_goal([(q1, rest, 2.0)])
+    show('a. goal, +0.3 rad in 2 s (expected SUCCEEDED, code 0, about 2 s)', node.result(handle, 10.0))
+
+    handle, _ = node.send_goal([(q0, rest, 3.0)])
+    node.spin_for(1.0)
+    node.wait(handle.cancel_goal_async(), 5.0)
+    outcome = node.result(handle, 5.0)
+    before = np.array(node.state.reference.positions)
+    node.spin_for(0.5)
+    moved = np.abs(np.array(node.state.reference.positions) - before).max()
+    still = np.abs(np.array(node.state.reference.velocities)).max()
+    show('b. cancel after 1 s (expected CANCELED)', outcome)
+    print(f'   then the reference moved {moved:.2e} rad in 0.5 s, |dq_d| max {still:.2e} (expected 0, 0)')
+
+    handle, _ = node.send_goal([(q0, rest, 3.0)])
+    node.spin_for(0.5)
+    node.send([(q1, rest, 2.0)])
+    show('c. topic message 0.5 s into the goal (expected ABORTED, code -1, preempted)', node.result(handle, 5.0))
+    node.spin_for(2.5)
+
+    handle, _ = node.send_goal([(q0, rest, 2.0)], goal_tolerance=1e-6, goal_time=0.2)
+    show('d. goal tolerance 1e-6 rad, goal_time_tolerance 0.2 s (expected ABORTED, code -5, about 2.2 s)',
+         node.result(handle, 10.0))
+
+    handle, _ = node.send_goal([(q0 + np.r_[1.5, np.zeros(len(q0) - 1)], rest, 0.5)])
+    print(f'9e. goal over the limits: {"rejected" if handle is None else "ACCEPTED"} (expected rejected)')
+
+    # 10. model services and topics
+    controller = sys.argv[1] if len(sys.argv) > 1 else 'franka_controller'
+
+    def get(name, inputs=()):
+        client = node.create_client(GetValue, f'/{controller}/get_{name}')
+        client.wait_for_service(timeout_sec=5.0)
+        return np.array(node.wait(client.call_async(GetValue.Request(input=list(inputs))), 5.0).value)
+
+    def set_value(name, value):
+        client = node.create_client(SetValue, f'/{controller}/set_{name}')
+        client.wait_for_service(timeout_sec=5.0)
+        return node.wait(client.call_async(SetValue.Request(value=[float(v) for v in value])), 5.0)
+
+    n = len(q0)
+    M = get('M').reshape(n, n)
+    print(f'10a. get_M: {M.size} values, symmetric to {np.abs(M - M.T).max():.1e}, min diagonal {np.diag(M).min():.3f}')
+    q = get('q')
+    print(f'10b. get_q - feedback q: {np.abs(q - np.array(node.state.feedback.positions)).max():.1e} rad')
+    stamps = []
+    sub = node.create_subscription(Float32Array, f'/{controller}/G', lambda m: stamps.append((time.monotonic(), len(m.data))), 10)
+    node.spin_for(2.0)
+    node.destroy_subscription(sub)
+    rate = (len(stamps) - 1) / (stamps[-1][0] - stamps[0][0]) if len(stamps) > 1 else 0.0
+    print(f'10c. topic G: {len(stamps)} messages in 2 s, {rate:.1f} Hz (wall time), {stamps[-1][1] if stamps else 0} values')
+
+    pi = get('par_REG')
+    changed = pi.copy(); changed[10] *= 1.5   # mass of the first moving link
+    answer = set_value('par_REG', changed)
+    node.spin_for(0.2)
+    print(f'10d. set_par_REG: success {answer.success} "{answer.message}", |published pi_hat - set| '
+          f'{np.abs(node.par - changed).max():.1e} (float32)')
+    set_value('par_REG', pi)
+
+    q_max = get('q_max')
+    lower = q_max.copy(); lower[0] = node.state.reference.positions[0] + 0.1
+    answer = set_value('q_max', lower)
+    node.send([(q0 + 0.3, rest, 2.0)])
+    node.spin_for(0.5)
+    moved = np.abs(np.array(node.state.reference.positions) - q0).max()
+    print(f'10e. set_q_max (joint 0 at +0.1 rad): success {answer.success}; +0.3 rad trajectory: reference moved {moved:.1e} rad (expected 0, rejected)')
+    set_value('q_max', q_max)
+    node.send([(q0 + 0.3, rest, 2.0)])
+    node.spin_for(3.0)
+    print(f'    q_max restored: the same trajectory moved the reference by {np.abs(np.array(node.state.reference.positions) - q0).max():.3f} rad (expected 0.3)')
     rclpy.shutdown()
 
 

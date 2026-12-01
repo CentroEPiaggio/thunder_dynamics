@@ -9,6 +9,7 @@
 // reaches the first waypoint at times[0]: the reference stays continuous. If the
 // first waypoint is already past (t_start >= times[0]) the reference jumps onto
 // the later segments. After the last waypoint it holds its position at rest.
+// A trajectory with no waypoints stops: the reference keeps its position, at rest.
 // Waypoints given by position only get the velocities and accelerations of a
 // cubic spline (cubic_spline).
 
@@ -42,17 +43,37 @@ struct JointLimits
   Eigen::Matrix<double, N, 1> ddq_max = Eigen::Matrix<double, N, 1>::Zero();
 };
 
-/// Waypoints in the controller's joint order. Fixed capacity: handing it to
-/// the control loop copies it and never allocates.
+/// Waypoints in the controller's joint order. Fixed capacity: no dynamic memory
+/// (the callback copies it into the hand-over buffer, the loop swaps pointers).
 template<int N, int MaxPoints>
 struct Trajectory
 {
+  using Vec = Eigen::Matrix<double, N, 1>;
   std::uint64_t id = 0;                     ///< 0: no trajectory
   std::int64_t stamp_ns = 0;                ///< start of the times [ns, controller clock]; 0: the cycle that takes it
-  int size = 0;                             ///< number of waypoints
+  int size = 0;                             ///< number of waypoints; 0: stop
   std::array<JointState<N>, MaxPoints> points;
   std::array<double, MaxPoints> times{};    ///< time from the start [s], increasing, times[0] > 0
+  // Goal check after the last waypoint (FollowJointTrajectory); a tolerance <= 0 is not checked
+  Vec goal_position_tolerance = Vec::Zero();
+  Vec goal_velocity_tolerance = Vec::Zero();
+  double goal_time_tolerance = 0.0;         ///< [s] after the last waypoint; <= 0: wait indefinitely
 };
+
+/// After the last waypoint: whether the tracking error is within the goal tolerances.
+template<int N, int M>
+bool within_goal_tolerance(
+  const Trajectory<N, M> & trajectory, const Eigen::Matrix<double, N, 1> & e,
+  const Eigen::Matrix<double, N, 1> & e_dot)
+{
+  for (int j = 0; j < N; ++j) {
+    const double position = trajectory.goal_position_tolerance(j), velocity = trajectory.goal_velocity_tolerance(j);
+    if ((position > 0.0 && std::abs(e(j)) > position) || (velocity > 0.0 && std::abs(e_dot(j)) > velocity)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /// Quintic from a (at s = 0) to b (at s = T), matching q, dq, ddq at both ends.
 template<int N>

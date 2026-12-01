@@ -11,6 +11,7 @@ set(DEPENDENCIES
   hardware_interface
   pluginlib
   rclcpp
+  rclcpp_action
   rclcpp_lifecycle
   realtime_tools
   std_msgs

@@ -16,8 +16,10 @@
 #include <vector>
 
 #include <controller_interface/controller_interface.hpp>
+#include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <control_msgs/msg/joint_trajectory_controller_state.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <rclcpp_action/rclcpp_action.hpp>
 #include <realtime_tools/realtime_buffer.hpp>
 #include <realtime_tools/realtime_publisher.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
@@ -65,8 +67,14 @@ public:
 
 private:
   bool read_parameters();
-  Limits joint_limits();   // trajectory limits from the robot class
+  static Limits joint_limits(thunder_<ROBOT> & robot);   // trajectory limits from the robot class
+  // reference input (not real-time): topic and action share build_trajectory() and hand_over()
+  bool build_trajectory(const trajectory_msgs::msg::JointTrajectory & msg, std::string & reason);
+  void hand_over();
   void trajectory_callback(const trajectory_msgs::msg::JointTrajectory::SharedPtr msg);
+  void accept_goal(const std::shared_ptr<rclcpp_action::ServerGoalHandle<control_msgs::action::FollowJointTrajectory>> goal);
+  void preempt_goal(const std::string & reason);
+  void check_goal();
   void publish(const rclcpp::Time & time);
   void warn_zero_effort();
 
@@ -104,11 +112,16 @@ private:
   std::uint64_t active_id_ = 0;
   bool following_ = false;               // false: hold reference_ at rest
   std::atomic<bool> adaptation_enabled_{false};
+  std::atomic<int> activation_{0};       // counts activations: a goal does not survive a deactivation
 
   // --- trajectory hand-over: callback -> loop --- //
   realtime_tools::RealtimeBuffer<Traj> trajectory_buffer_;
-  Traj incoming_;                        // filled by the callback (member: it is large)
+  Traj incoming_;                        // filled by build_trajectory() (member: it is large)
+  double incoming_start_time_ = 0.0;     // its time when built [s], for the log
   std::uint64_t next_id_ = 0;
+  // loop -> goal timer: the last trajectory whose outcome is final, and whether it reached its goal
+  std::atomic<std::uint64_t> finished_id_{0};
+  std::atomic<bool> goal_reached_{false};
   // loop -> callback: the reference and time the first segment of a new trajectory is checked from
   std::mutex reference_mutex_;           // the loop only try_locks it
   State reference_snapshot_;
@@ -117,6 +130,13 @@ private:
 
   // --- ROS --- //
   rclcpp::Subscription<trajectory_msgs::msg::JointTrajectory>::SharedPtr trajectory_sub_;
+  using FollowJointTrajectory = control_msgs::action::FollowJointTrajectory;
+  using GoalHandle = rclcpp_action::ServerGoalHandle<FollowJointTrajectory>;
+  rclcpp_action::Server<FollowJointTrajectory>::SharedPtr action_server_;
+  std::shared_ptr<GoalHandle> active_goal_;   // non-real-time side only
+  std::uint64_t active_goal_id_ = 0;          // id of its trajectory
+  int active_goal_activation_ = 0;            // activation_ when it was accepted
+  rclcpp::TimerBase::SharedPtr goal_timer_;    // resolves the active goal from the loop's outcome
   rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr adaptation_srv_;
 
   // --- diagnostics: a measured effort state that stays exactly 0 (not updated by the hardware) --- //

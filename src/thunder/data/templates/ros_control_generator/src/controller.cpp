@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <thread>
 
 #include <controller_interface/helpers.hpp>
 
@@ -68,6 +69,7 @@ bool to_vector(
   return true;
 }
 
+<MODEL_HELPERS>
 }  // namespace
 
 // ------------------------------------------------------------------ interfaces --
@@ -157,14 +159,14 @@ bool MactController::read_parameters()
   return true;
 }
 
-Limits MactController::joint_limits()
+Limits MactController::joint_limits(thunder_<ROBOT> & robot)
 {
-  // The getters return a copy of the robot's parameters; nothing writes them while the controller runs.
+  // The loop reads robot_, the callbacks model_: a set_ service changes both (pass_parameter).
   Limits limits;
-  limits.q_min = robot_.get_q_min();
-  limits.q_max = robot_.get_q_max();
-  limits.dq_max = robot_.get_dq_max();
-  limits.ddq_max = robot_.get_ddq_max();
+  limits.q_min = robot.get_q_min();
+  limits.q_max = robot.get_q_max();
+  limits.dq_max = robot.get_dq_max();
+  limits.ddq_max = robot.get_ddq_max();
   return limits;
 }
 
@@ -174,10 +176,32 @@ CallbackReturn MactController::on_configure(const rclcpp_lifecycle::State &)
   auto node = get_node();
 
   pi_nominal_ = robot_.get_par_REG();
+  model_snapshot_.pi_hat = pi_nominal_;
 
   trajectory_sub_ = node->create_subscription<trajectory_msgs::msg::JointTrajectory>(
     "~/joint_trajectory", rclcpp::SystemDefaultsQoS(),
     [this](const trajectory_msgs::msg::JointTrajectory::SharedPtr msg) {trajectory_callback(msg);});
+  // FollowJointTrajectory, as joint_trajectory_controller: a new goal or topic message preempts the active goal,
+  // a cancel stops the reference where it is. The outcome comes from the loop (finished_id_), read by goal_timer_.
+  action_server_ = rclcpp_action::create_server<FollowJointTrajectory>(
+    node->get_node_base_interface(), node->get_node_clock_interface(), node->get_node_logging_interface(),
+    node->get_node_waitables_interface(), std::string(node->get_name()) + "/follow_joint_trajectory",
+    [this](const rclcpp_action::GoalUUID &, std::shared_ptr<const FollowJointTrajectory::Goal> goal) {
+      std::string reason;
+      if (!build_trajectory(goal->trajectory, reason)) {
+        RCLCPP_WARN(get_node()->get_logger(), "Goal rejected: %s", reason.c_str());
+        return rclcpp_action::GoalResponse::REJECT;
+      }
+      return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+    },
+    [this](const std::shared_ptr<GoalHandle> goal) {
+      if (goal != active_goal_) {return rclcpp_action::CancelResponse::REJECT;}
+      incoming_.size = 0;   // stop; check_goal() reports the cancel
+      hand_over();
+      return rclcpp_action::CancelResponse::ACCEPT;
+    },
+    [this](const std::shared_ptr<GoalHandle> goal) {accept_goal(goal);});
+  goal_timer_ = node->create_wall_timer(std::chrono::milliseconds(50), [this]() {check_goal();});
   adaptation_srv_ = node->create_service<std_srvs::srv::SetBool>(
     "~/set_adaptation",
     [this](const std_srvs::srv::SetBool::Request::SharedPtr request, std_srvs::srv::SetBool::Response::SharedPtr response) {
@@ -209,6 +233,11 @@ CallbackReturn MactController::on_configure(const rclcpp_lifecycle::State &)
   // The update law trusts the effort state as the full joint torque: say so if it is never updated.
   if (use_measured_torque_) {
     zero_effort_timer_ = node->create_wall_timer(std::chrono::seconds(1), [this]() {warn_zero_effort();});
+  }
+
+  // Model services and topics, on model_ (code shared with ros_server_generator)
+<MODEL_CREATE>  if (kModelTopicsFrequency > 0.0) {
+    model_timer_ = node->create_wall_timer(std::chrono::duration<double>(1.0 / kModelTopicsFrequency), [this]() {publish_model();});
   }
 
   RCLCPP_INFO(node->get_logger(), "Configured: %d joints, %d parameters, robot adds gravity: %s, measured torque: %s",
@@ -256,6 +285,7 @@ CallbackReturn MactController::on_activate(const rclcpp_lifecycle::State &)
   gravity_.setZero();
   pi_hat_ = pi_nominal_;
   adaptation_enabled_.store(adaptation_enabled_default_);
+  activation_.fetch_add(1);
   for (int j = 0; j < kNdof; ++j) {
     zero_effort_cycles_[j] = 0;
     zero_effort_[j].store(false);
@@ -313,8 +343,11 @@ controller_interface::return_type MactController::update(const rclcpp::Time & ti
   low_pass(ddq_, ddq_raw, ddq_cutoff_hz_, dt);
   dq_raw_prev_ = dq_raw_;
 
+  // --- parameters set by a model service (one at a time): applied here, the loop's robot is not shared --- //
+  if (kModelInterface) {apply_parameter();}
+
   // --- limits: parameters of the robot class, read here because they can be changed --- //
-  const Limits limits = joint_limits();
+  const Limits limits = joint_limits(robot_);
   const Vec tau_max = robot_.get_tau_max();
   const Vec dtau_max = robot_.get_dtau_max();
 
@@ -326,12 +359,11 @@ controller_interface::return_type MactController::update(const rclcpp::Time & ti
     trajectory_origin_ns_ = trajectory.stamp_ns != 0 ? trajectory.stamp_ns : now_ns;
     segment_start_ = reference_;
     segment_start_time_ = 1e-9 * static_cast<double>(now_ns - trajectory_origin_ns_);
-    following_ = true;
+    following_ = trajectory.size > 0;
+    if (!following_) {reference_.dq.setZero(); reference_.ddq.setZero();}   // stop: hold the reference position
   }
-  if (following_) {
-    reference_ = sample(trajectory, segment_start_, segment_start_time_,
-      1e-9 * static_cast<double>(now_ns - trajectory_origin_ns_));
-  }
+  const double t = 1e-9 * static_cast<double>(now_ns - trajectory_origin_ns_);   // on the trajectory's time [s]
+  if (following_) {reference_ = sample(trajectory, segment_start_, segment_start_time_, t);}
   reference_.q = reference_.q.cwiseMax(limits.q_min).cwiseMin(limits.q_max);   // last safety, see trajectory_callback
   {
     std::unique_lock<std::mutex> lock(reference_mutex_, std::try_to_lock);
@@ -339,10 +371,22 @@ controller_interface::return_type MactController::update(const rclcpp::Time & ti
       reference_snapshot_ = reference_;
       snapshot_time_ns_ = now_ns;
       snapshot_valid_ = true;
+      if (kModelInterface) {model_snapshot_ = {q_, dq_, ddq_, reference_.dq, reference_.ddq, pi_hat_};}   // pi_hat of k-1
     }
   }
   const Vec e = reference_.q - q_;
   const Vec e_dot = reference_.dq - dq_;
+
+  // --- outcome of the trajectory, for its action goal: after the last waypoint, within the goal tolerances
+  //     (success) or past goal_time_tolerance (failure). Reported once; check_goal() reads it. --- //
+  if (following_ && finished_id_.load(std::memory_order_relaxed) != active_id_) {
+    const double late = t - trajectory.times[trajectory.size - 1];
+    const bool reached = late >= 0.0 && within_goal_tolerance(trajectory, e, e_dot);
+    if (reached || (trajectory.goal_time_tolerance > 0.0 && late > trajectory.goal_time_tolerance)) {
+      goal_reached_.store(reached, std::memory_order_relaxed);
+      finished_id_.store(active_id_, std::memory_order_release);
+    }
+  }
 
   // --- model --- //
   robot_.set_q(q_);
@@ -388,6 +432,62 @@ controller_interface::return_type MactController::update(const rclcpp::Time & ti
   return controller_interface::return_type::OK;
 }
 
+// ------------------------------------------------------------------ model services and topics (not real-time) --
+
+void MactController::update_model()
+{
+  ModelSnapshot snapshot;
+  {
+    std::lock_guard<std::mutex> lock(reference_mutex_);
+    snapshot = model_snapshot_;
+  }
+  model_.set_q(snapshot.q);
+  model_.set_dq(snapshot.dq);
+  model_.set_ddq(snapshot.ddq);
+  model_.set_dqr(snapshot.dqr);
+  model_.set_ddqr(snapshot.ddqr);
+  model_.set_par_REG(snapshot.pi_hat);
+}
+
+void MactController::publish_model()
+{
+  update_model();
+<MODEL_PUBLISH>}
+
+bool MactController::pass_parameter(int which, const double * value, int size, std::string & message)
+{
+  // One at a time: the loop applies it at its next cycle (apply_parameter). Wait for that, at most 100 ms.
+  auto applied = [this](std::uint64_t id) {
+      for (int i = 0; i < 100; ++i) {
+        if (parameter_applied_.load(std::memory_order_acquire) == id) {return true;}
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      return false;
+    };
+  {
+    std::lock_guard<std::mutex> lock(reference_mutex_);
+    if (!snapshot_valid_) {message = "the controller is not running"; return false;}
+  }
+  if (!applied(parameter_id_)) {message = "the previous parameter is still pending"; return false;}
+  ParameterUpdate update;
+  update.id = ++parameter_id_;
+  update.which = which;
+  std::copy(value, value + size, update.value.begin());
+  parameter_buffer_.writeFromNonRT(update);
+  if (!applied(update.id)) {message = "not applied within 100 ms (it is applied when the loop runs again)"; return false;}
+  return true;
+}
+
+void MactController::apply_parameter()
+{
+  const ParameterUpdate & update = *parameter_buffer_.readFromRT();
+  if (update.id == parameter_applied_.load(std::memory_order_relaxed)) {return;}
+  switch (update.which) {
+<MODEL_APPLY>    default: break;
+  }
+  parameter_applied_.store(update.id, std::memory_order_release);
+}
+
 void MactController::warn_zero_effort()
 {
   // Timer of the node's executor, not the loop. The configuration is kept as written.
@@ -429,49 +529,47 @@ void MactController::publish(const rclcpp::Time & time)
 
 // ------------------------------------------------------------------ reference input (not real-time) --
 
-void MactController::trajectory_callback(const trajectory_msgs::msg::JointTrajectory::SharedPtr msg)
+bool MactController::build_trajectory(const trajectory_msgs::msg::JointTrajectory & msg, std::string & reason)
 {
-  const auto logger = get_node()->get_logger();
-  auto reject = [&](const std::string & reason) {
-      RCLCPP_WARN(logger, "Trajectory rejected: %s", reason.c_str());
-    };
-
   // The reference and the time of the loop: the stamp is on the controller manager's clock.
   State start;
   std::int64_t now_ns = 0;
   {
     std::lock_guard<std::mutex> lock(reference_mutex_);
-    if (!snapshot_valid_) {return reject("the controller is not running");}
+    if (!snapshot_valid_) {reason = "the controller is not running"; return false;}
     start = reference_snapshot_;
     now_ns = snapshot_time_ns_;
   }
 
-  const int num_points = static_cast<int>(msg->points.size());
+  const int num_points = static_cast<int>(msg.points.size());
   if (num_points < 1 || num_points > kMaxPoints) {
-    return reject("it needs 1 to " + std::to_string(kMaxPoints) + " points, it has " + std::to_string(num_points));
+    reason = "it needs 1 to " + std::to_string(kMaxPoints) + " points, it has " + std::to_string(num_points);
+    return false;
   }
-  if (static_cast<int>(msg->joint_names.size()) != kNdof) {
-    return reject("it must name all " + std::to_string(kNdof) + " joints");
+  if (static_cast<int>(msg.joint_names.size()) != kNdof) {
+    reason = "it must name all " + std::to_string(kNdof) + " joints";
+    return false;
   }
   std::array<int, kNdof> column{};    // column[j]: where joint j of the controller is in the message
   for (int j = 0; j < kNdof; ++j) {
-    const auto it = std::find(msg->joint_names.begin(), msg->joint_names.end(), joints_[j]);
-    if (it == msg->joint_names.end()) {return reject("joint '" + joints_[j] + "' missing");}
-    column[j] = static_cast<int>(it - msg->joint_names.begin());
+    const auto it = std::find(msg.joint_names.begin(), msg.joint_names.end(), joints_[j]);
+    if (it == msg.joint_names.end()) {reason = "joint '" + joints_[j] + "' missing"; return false;}
+    column[j] = static_cast<int>(it - msg.joint_names.begin());
   }
 
   double previous_time = 0.0;
   bool velocities_given = false;
   for (int k = 0; k < num_points; ++k) {
-    const auto & point = msg->points[k];
+    const auto & point = msg.points[k];
     const double t = rclcpp::Duration(point.time_from_start).seconds();
-    if (t <= previous_time) {return reject("time_from_start must be positive and increasing");}
+    if (t <= previous_time) {reason = "time_from_start must be positive and increasing"; return false;}
     previous_time = t;
     if (static_cast<int>(point.positions.size()) != kNdof ||
       !(point.velocities.empty() || static_cast<int>(point.velocities.size()) == kNdof) ||
       !(point.accelerations.empty() || static_cast<int>(point.accelerations.size()) == kNdof))
     {
-      return reject("point " + std::to_string(k) + ": positions are required, velocities and accelerations empty or complete");
+      reason = "point " + std::to_string(k) + ": positions are required, velocities and accelerations empty or complete";
+      return false;
     }
     velocities_given = velocities_given || !point.velocities.empty();
     State & waypoint = incoming_.points[k];
@@ -486,30 +584,115 @@ void MactController::trajectory_callback(const trajectory_msgs::msg::JointTrajec
 
   // Times count from header.stamp, or from the cycle that takes the trajectory when it is zero
   // (as joint_trajectory_controller).
-  incoming_.stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
-  const double start_time = incoming_.stamp_ns == 0 ? 0.0 : 1e-9 * static_cast<double>(now_ns - incoming_.stamp_ns);
-  if (start_time >= incoming_.times[num_points - 1]) {
-    return reject("it ends in the past (" + std::to_string(start_time - incoming_.times[num_points - 1]) + " s ago)");
+  incoming_.stamp_ns = rclcpp::Time(msg.header.stamp).nanoseconds();
+  incoming_start_time_ = incoming_.stamp_ns == 0 ? 0.0 : 1e-9 * static_cast<double>(now_ns - incoming_.stamp_ns);
+  if (incoming_start_time_ >= incoming_.times[num_points - 1]) {
+    reason = "it ends in the past (" + std::to_string(incoming_start_time_ - incoming_.times[num_points - 1]) + " s ago)";
+    return false;
   }
 
   // Positions only: velocities and accelerations of the cubic spline through them (accelerations given without
   // velocities are replaced). Otherwise as given, a missing one is zero.
-  if (!velocities_given) {cubic_spline(incoming_, start, start_time);}
+  if (!velocities_given) {cubic_spline(incoming_, start, incoming_start_time_);}
 
   // Checked from the last reference and time the loop reported, a few cycles before the loop takes it:
   // the first segment will start a little later and be a little shorter. The loop also clamps q_d to the limits.
-  std::string reason;
-  if (!within_limits(incoming_, start, start_time, joint_limits(), reason)) {return reject(reason);}
+  if (!within_limits(incoming_, start, incoming_start_time_, joint_limits(model_), reason)) {return false;}
 
+  // No goal check unless an action goal sets it (accept_goal)
+  incoming_.goal_position_tolerance.setZero();
+  incoming_.goal_velocity_tolerance.setZero();
+  incoming_.goal_time_tolerance = 0.0;
+  return true;
+}
+
+void MactController::hand_over()
+{
+  const auto logger = get_node()->get_logger();
   incoming_.id = ++next_id_;
   trajectory_buffer_.writeFromNonRT(incoming_);
-  if (start_time >= incoming_.times[0]) {
+  if (incoming_.size == 0) {
+    RCLCPP_INFO(logger, "Stop: the reference holds its position");
+  } else if (incoming_start_time_ >= incoming_.times[0]) {
     RCLCPP_WARN(logger, "Trajectory accepted, but its first point is %.3f s in the past: the reference jumps onto it",
-      start_time - incoming_.times[0]);
+      incoming_start_time_ - incoming_.times[0]);
   } else {
-    RCLCPP_INFO(logger, "Trajectory accepted: %d points, first point in %.3f s, last in %.3f s",
-      num_points, incoming_.times[0] - start_time, previous_time - start_time);
+    RCLCPP_INFO(logger, "Trajectory accepted: %d points, first point in %.3f s, last in %.3f s", incoming_.size,
+      incoming_.times[0] - incoming_start_time_, incoming_.times[incoming_.size - 1] - incoming_start_time_);
   }
+}
+
+void MactController::trajectory_callback(const trajectory_msgs::msg::JointTrajectory::SharedPtr msg)
+{
+  std::string reason;
+  if (!build_trajectory(*msg, reason)) {
+    RCLCPP_WARN(get_node()->get_logger(), "Trajectory rejected: %s", reason.c_str());
+    return;
+  }
+  preempt_goal("preempted by a trajectory on the topic");
+  hand_over();
+}
+
+void MactController::accept_goal(const std::shared_ptr<GoalHandle> goal)
+{
+  // Called right after the goal callback accepted it: incoming_ holds its trajectory.
+  preempt_goal("preempted by a new goal");
+  const auto & request = *goal->get_goal();
+  for (const auto & tolerance : request.goal_tolerance) {   // by joint name; <= 0 is not checked
+    const auto it = std::find(joints_.begin(), joints_.end(), tolerance.name);
+    if (it == joints_.end()) {continue;}
+    incoming_.goal_position_tolerance(it - joints_.begin()) = tolerance.position;
+    incoming_.goal_velocity_tolerance(it - joints_.begin()) = tolerance.velocity;
+  }
+  incoming_.goal_time_tolerance = rclcpp::Duration(request.goal_time_tolerance).seconds();
+  if (!request.path_tolerance.empty()) {
+    RCLCPP_WARN(get_node()->get_logger(), "path_tolerance is not supported: ignored");
+  }
+  hand_over();
+  active_goal_ = goal;
+  active_goal_id_ = incoming_.id;
+  active_goal_activation_ = activation_.load();
+}
+
+void MactController::preempt_goal(const std::string & reason)
+{
+  if (!active_goal_ || !active_goal_->is_active()) {active_goal_.reset(); return;}
+  auto result = std::make_shared<FollowJointTrajectory::Result>();
+  result->error_code = FollowJointTrajectory::Result::INVALID_GOAL;
+  result->error_string = reason;
+  if (active_goal_->is_canceling()) {active_goal_->canceled(result);} else {active_goal_->abort(result);}
+  active_goal_.reset();
+}
+
+void MactController::check_goal()
+{
+  // Goal timer, outside the loop: completes the active goal from what the loop reported.
+  if (!active_goal_) {return;}
+  using Result = FollowJointTrajectory::Result;
+  auto result = std::make_shared<Result>();
+  bool running = false;
+  {
+    std::lock_guard<std::mutex> lock(reference_mutex_);
+    running = snapshot_valid_;
+  }
+  if (active_goal_->is_canceling()) {
+    active_goal_->canceled(result);
+  } else if (!running || activation_.load() != active_goal_activation_) {
+    preempt_goal("the controller was deactivated");
+    return;
+  } else if (finished_id_.load(std::memory_order_acquire) == active_goal_id_) {
+    if (goal_reached_.load(std::memory_order_relaxed)) {
+      result->error_code = Result::SUCCESSFUL;
+      active_goal_->succeed(result);
+    } else {
+      result->error_code = Result::GOAL_TOLERANCE_VIOLATED;
+      result->error_string = "goal tolerance not reached within goal_time_tolerance";
+      active_goal_->abort(result);
+    }
+  } else {
+    return;   // still running
+  }
+  active_goal_.reset();
 }
 
 }  // namespace <PACKAGE>

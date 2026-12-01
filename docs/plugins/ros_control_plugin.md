@@ -54,6 +54,7 @@ The algorithm is in plain headers without ROS (`mact.hpp`, `trajectory.hpp`, `fi
 | state | `<joint>/position`, `<joint>/velocity` | |
 | state | `<joint>/effort`, only with `adaptation.torque_source: measured` and `gamma > 0` | |
 | subscription | `~/joint_trajectory` | `trajectory_msgs/JointTrajectory` |
+| action | `~/follow_joint_trajectory` | `control_msgs/FollowJointTrajectory` (used by MoveIt) |
 | service | `~/set_adaptation` | `std_srvs/SetBool` |
 | publisher | `~/controller_state` | `control_msgs/JointTrajectoryControllerState` (reference, feedback, error, output effort) |
 | publisher | `~/par_REG` | `std_msgs/Float64MultiArray`, `pi_hat` |
@@ -72,6 +73,17 @@ Each segment of a `JointTrajectory` is a quintic polynomial that matches positio
 - It must name all the joints, in any order; at most 256 points; `time_from_start` positive and increasing.
 - Every segment is sampled (100 samples) against `q_min`, `q_max`, `dq_max` and `ddq_max` of the robot class, except a first segment that will not run (first point past). A trajectory that exceeds them is rejected with a warning and the current one continues. The first segment is checked from the last reference and time reported by the loop, a few cycles before the loop takes the trajectory: it will start from a slightly later reference and be slightly shorter. The loop also clamps `q_d` to the position limits.
 - After the last point the reference holds its position at rest, also when the last point has a velocity (for a sender that streams the trajectory, the next message continues it). At activation the reference is the measured position at rest.
+
+### FollowJointTrajectory action
+
+The goal's trajectory follows the same rules as the topic; a goal that the topic would reject is rejected. As in `joint_trajectory_controller` 4.43.1:
+
+- A new goal, or a message on the topic, preempts the active goal: aborted, `INVALID_GOAL`.
+- A cancel stops the reference where it is: it keeps its position, at rest (`joint_trajectory_controller` holds the measured position instead). The goal ends `CANCELED`.
+- After the last point the goal succeeds when the error is within `goal_tolerance` (position and velocity, per joint). If it is not, it waits up to `goal_time_tolerance` after the last point, then aborts with `GOAL_TOLERANCE_VIOLATED`.
+- A deactivation aborts the active goal.
+
+Differences: tolerances come from the goal only; a value `<= 0` is not checked, and there are no default tolerances among the parameters (`joint_trajectory_controller` has `constraints.*`, e.g. a stopped-velocity tolerance of 0.01 rad/s). `goal_time_tolerance <= 0` waits indefinitely. `path_tolerance` is not supported (a warning). There is no feedback. The loop only reports the outcome of the trajectory (two atomics); a 50 ms timer outside the loop completes the goal.
 
 ## Configuration
 
@@ -142,7 +154,5 @@ The robot is written as its own package `thunder_<robot>` (a shared library), th
 
 ## Not yet
 
-- `control_msgs/FollowJointTrajectory` action.
-- Model services from the controller, like `ros_server_generator`.
 - Cartesian reference.
 - First real-time cycle: the generated getters use `thread_local` buffers; their first use in the control thread happens in the first `update()`. Whether that allocates is not measured yet.
