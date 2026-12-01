@@ -219,6 +219,17 @@ def main():
     handle, _ = node.send_goal([(q0 + np.r_[1.5, np.zeros(len(q0) - 1)], rest, 0.5)])
     print(f'9e. goal over the limits: {"rejected" if handle is None else "ACCEPTED"} (expected rejected)')
 
+    # 9f. as MoveIt: first point = start state at time 0, then points every 0.1 s with velocities
+    start = np.array(node.state.reference.positions)
+    times = 0.1 * np.arange(0, 41)
+    path = [(start + 0.15 * (1 - np.cos(np.pi * t / 4.0)), 0.15 * np.pi / 4.0 * np.sin(np.pi * t / 4.0) * np.ones(len(q0)), t)
+            for t in times]
+    path[0] = (np.array(node.state.feedback.positions), np.zeros(len(q0)), 0.0)    # MoveIt: the measured state
+    handle, _ = node.send_goal(path)
+    print(f'9f. MoveIt-like goal, first point at t = 0: {"accepted" if handle else "REJECTED"}')
+    if handle:
+        show('f. (expected SUCCEEDED after about 4 s)', node.result(handle, 10.0))
+
     # 10. model services and topics
     controller = sys.argv[1] if len(sys.argv) > 1 else 'franka_controller'
 
@@ -255,14 +266,15 @@ def main():
     q_max = get('q_max')
     lower = q_max.copy(); lower[0] = node.state.reference.positions[0] + 0.1
     answer = set_value('q_max', lower)
-    node.send([(q0 + 0.3, rest, 2.0)])
+    here = np.array(node.state.reference.positions)
+    node.send([(here + 0.3, rest, 2.0)])
     node.spin_for(0.5)
-    moved = np.abs(np.array(node.state.reference.positions) - q0).max()
+    moved = np.abs(np.array(node.state.reference.positions) - here).max()
     print(f'10e. set_q_max (joint 0 at +0.1 rad): success {answer.success}; +0.3 rad trajectory: reference moved {moved:.1e} rad (expected 0, rejected)')
     set_value('q_max', q_max)
-    node.send([(q0 + 0.3, rest, 2.0)])
+    node.send([(here + 0.3, rest, 2.0)])
     node.spin_for(3.0)
-    print(f'    q_max restored: the same trajectory moved the reference by {np.abs(np.array(node.state.reference.positions) - q0).max():.3f} rad (expected 0.3)')
+    print(f'    q_max restored: the same trajectory moved the reference by {np.abs(np.array(node.state.reference.positions) - here).max():.3f} rad (expected 0.3)')
     rclpy.shutdown()
 
 

@@ -557,12 +557,15 @@ bool MactController::build_trajectory(const trajectory_msgs::msg::JointTrajector
     column[j] = static_cast<int>(it - msg.joint_names.begin());
   }
 
+  // A first point at time_from_start 0 is the start state (MoveIt sends the measured one): dropped, the
+  // trajectory starts from the current reference instead, which keeps the reference continuous.
+  const int first = (num_points > 1 && rclcpp::Duration(msg.points[0].time_from_start).seconds() == 0.0) ? 1 : 0;
   double previous_time = 0.0;
   bool velocities_given = false;
-  for (int k = 0; k < num_points; ++k) {
+  for (int k = first; k < num_points; ++k) {
     const auto & point = msg.points[k];
     const double t = rclcpp::Duration(point.time_from_start).seconds();
-    if (t <= previous_time) {reason = "time_from_start must be positive and increasing"; return false;}
+    if (t <= previous_time) {reason = "time_from_start must be increasing, and positive after a first point at 0"; return false;}
     previous_time = t;
     if (static_cast<int>(point.positions.size()) != kNdof ||
       !(point.velocities.empty() || static_cast<int>(point.velocities.size()) == kNdof) ||
@@ -572,22 +575,22 @@ bool MactController::build_trajectory(const trajectory_msgs::msg::JointTrajector
       return false;
     }
     velocities_given = velocities_given || !point.velocities.empty();
-    State & waypoint = incoming_.points[k];
+    State & waypoint = incoming_.points[k - first];
     for (int j = 0; j < kNdof; ++j) {
       waypoint.q(j) = point.positions[column[j]];
       waypoint.dq(j) = point.velocities.empty() ? 0.0 : point.velocities[column[j]];
       waypoint.ddq(j) = point.accelerations.empty() ? 0.0 : point.accelerations[column[j]];
     }
-    incoming_.times[k] = t;
+    incoming_.times[k - first] = t;
   }
-  incoming_.size = num_points;
+  incoming_.size = num_points - first;
 
   // Times count from header.stamp, or from the cycle that takes the trajectory when it is zero
   // (as joint_trajectory_controller).
   incoming_.stamp_ns = rclcpp::Time(msg.header.stamp).nanoseconds();
   incoming_start_time_ = incoming_.stamp_ns == 0 ? 0.0 : 1e-9 * static_cast<double>(now_ns - incoming_.stamp_ns);
-  if (incoming_start_time_ >= incoming_.times[num_points - 1]) {
-    reason = "it ends in the past (" + std::to_string(incoming_start_time_ - incoming_.times[num_points - 1]) + " s ago)";
+  if (incoming_start_time_ >= incoming_.times[incoming_.size - 1]) {
+    reason = "it ends in the past (" + std::to_string(incoming_start_time_ - incoming_.times[incoming_.size - 1]) + " s ago)";
     return false;
   }
 
