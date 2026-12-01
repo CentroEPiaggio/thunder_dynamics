@@ -27,7 +27,7 @@
 #include <trajectory_msgs/msg/joint_trajectory.hpp>
 
 #include <<LIBRARY>/thunder_<ROBOT>.h>
-
+<MODEL_INCLUDES>
 #include "<PACKAGE>/filter.hpp"
 #include "<PACKAGE>/mact.hpp"
 #include "<PACKAGE>/trajectory.hpp"
@@ -41,6 +41,10 @@ constexpr int kNpar = <NPAR>;            // size of par_REG
 constexpr int kMaxPoints = 256;          // waypoints per trajectory
 constexpr int kZeroEffortCycles = 100;   // cycles of exactly zero effort state, with a non-zero command, before warning
 inline const std::array<const char *, kNdof> kJointNames = {<JOINT_NAMES>};
+// model services and topics (ros_control_generator: services, topics, topics_frequency)
+constexpr bool kModelInterface = <MODEL_INTERFACE>;
+constexpr double kModelTopicsFrequency = <MODEL_TOPICS_FREQUENCY>;   // [Hz]; 0: no topics
+constexpr int kMaxParameterSize = <MAX_PARAMETER_SIZE>;              // largest parameter a service can set
 
 using Vec = Vector<kNdof>;
 using VecPar = Vector<kNpar>;
@@ -77,6 +81,11 @@ private:
   void check_goal();
   void publish(const rclcpp::Time & time);
   void warn_zero_effort();
+  // model services and topics (not real-time)
+  void update_model();
+  void publish_model();
+  bool pass_parameter(int which, const double * value, int size, std::string & message);
+  void apply_parameter();   // in the loop
 
   // --- model --- //
   thunder_<ROBOT> robot_;
@@ -128,6 +137,17 @@ private:
   std::int64_t snapshot_time_ns_ = 0;
   bool snapshot_valid_ = false;          // written by a running loop
 
+  // --- model services and topics: a second robot, refreshed from the loop's snapshot (not real-time) --- //
+  thunder_<ROBOT> model_;                // also gives the trajectory limits to build_trajectory()
+  struct ModelSnapshot {Vec q, dq, ddq, dqr, ddqr; VecPar pi_hat;};
+  ModelSnapshot model_snapshot_;         // under reference_mutex_, written by the loop
+  // a parameter set by a service, to the loop's robot (one at a time)
+  struct ParameterUpdate {std::uint64_t id = 0; int which = -1; std::array<double, kMaxParameterSize> value{};};
+  realtime_tools::RealtimeBuffer<ParameterUpdate> parameter_buffer_;
+  std::uint64_t parameter_id_ = 0;                    // services side
+  std::atomic<std::uint64_t> parameter_applied_{0};   // loop -> services
+  rclcpp::TimerBase::SharedPtr model_timer_;          // publishes the topics
+<MODEL_MEMBERS>
   // --- ROS --- //
   rclcpp::Subscription<trajectory_msgs::msg::JointTrajectory>::SharedPtr trajectory_sub_;
   using FollowJointTrajectory = control_msgs::action::FollowJointTrajectory;

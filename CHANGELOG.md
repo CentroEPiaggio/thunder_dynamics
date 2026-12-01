@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Joint limits in the robot class: parameters `q_min`, `q_max`, `dq_max`, `ddq_max`, `tau_max`, `dtau_max` (one value per joint, symbolic), added by `kin_loader`, `dh_loader` and `urdf_loader` (from the URDF `<limit>`) and set with the `limits` key of the loader configuration (shared function `load_limits`). A limit not given is infinite. `ros_control_generator` uses them instead of reading the URDF.
 
 ### Changed
+- **Breaking:** the messages of `ros_server_generator` (`Float32Array`, `GetValue`, `SetValue`) moved from `<robot>_server` to the new package `thunder_<robot>_interfaces`, shared with `ros_control_generator`; the code of the services and topics is shared too (`common/ros_model_interface`).
 - **Breaking:** `ros_server_generator` no longer copies the robot into `<robot>_server`: the robot is written as its own ament package `thunder_<robot>` (shared library, target `thunder_<robot>::thunder_<robot>`, as `thunder_franka` in test_robot_server), linked by the server node and by the `ros_control_generator` controller. `copy_gen` copies both packages.
 - Generated class: an infinite parameter or property value is written as `INFINITY` (it was `inf`, which does not compile).
 

@@ -1,5 +1,6 @@
 #include "plugins/generators/ros_server_generator.h"
 #include "plugins/generators/common/ros_library_package.h"
+#include "plugins/generators/common/ros_model_interface.h"
 
 #include <algorithm>
 #include <cctype>
@@ -23,8 +24,6 @@ struct GeneratorConfig {
     int frequency = 1000;
     bool real_time = false;
     bool copy_gen = false;
-    std::vector<std::string> services;
-    std::vector<std::string> topics;
     std::map<std::string, std::string> inputs;
 };
 
@@ -48,50 +47,12 @@ GeneratorConfig parse_config(const YAML::Node& config) {
     if (config["frequency"]) result.frequency = config["frequency"].as<int>();
     if (config["real_time"]) result.real_time = config["real_time"].as<bool>();
     if (config["copy_gen"]) result.copy_gen = config["copy_gen"].as<bool>();
-    if (config["services"]) result.services = config["services"].as<std::vector<std::string>>();
-    if (config["topics"]) result.topics = config["topics"].as<std::vector<std::string>>();
     if (config["inputs"]) result.inputs = config["inputs"].as<std::map<std::string, std::string>>();
     if (result.frequency <= 0) throw std::runtime_error("ros_server_generator.frequency must be positive.");
     return result;
 }
 
-std::vector<std::string> selected_names(
-    const YAML::Node& raw_selection,
-    const std::map<std::string, Function>& functions,
-    const std::map<std::string, Parameter>& parameters,
-    const char* field,
-    bool default_all) {
-    std::vector<std::string> result;
-    if (!raw_selection && default_all) {
-        for (const auto& function : functions) result.push_back(function.first);
-        for (const auto& parameter : parameters) {
-            if (parameter.second.symb_size() != 0) result.push_back(parameter.first);
-        }
-        return result;
-    }
-    if (!raw_selection) return result;
-
-    std::set<std::string> seen;
-    for (const auto& name : raw_selection.as<std::vector<std::string>>()) {
-        if (!functions.count(name) && !parameters.count(name)) {
-            throw std::runtime_error("ros_server_generator." + std::string(field) +
-                                     " contains unknown robot quantity '" + name + "'.");
-        }
-        if (parameters.count(name) && parameters.at(name).symb_size() == 0) {
-            throw std::runtime_error("Parameter '" + name +
-                                     "' has no runtime (symbolic) entries and cannot be exposed.");
-        }
-        if (!seen.insert(name).second) {
-            throw std::runtime_error("ros_server_generator." + std::string(field) +
-                                     " contains duplicate quantity '" + name + "'.");
-        }
-        result.push_back(name);
-    }
-    return result;
-}
-
-
-std::string package_xml(const std::string& package_name, const std::string& library_name) {
+std::string package_xml(const std::string& package_name, const std::string& library_name, const std::string& messages_name) {
     return  "<?xml version=\"1.0\"?>\n"
             "<package format=\"3\">\n"
             "  <name>" + package_name + "</name>\n"
@@ -100,21 +61,20 @@ std::string package_xml(const std::string& package_name, const std::string& libr
             "  <maintainer email=\"maintainer@example.com\">Thunder Dynamics</maintainer>\n"
             "  <license>Apache-2.0</license>\n"
             "  <buildtool_depend>ament_cmake</buildtool_depend>\n"
-            "  <buildtool_depend>rosidl_default_generators</buildtool_depend>\n"
             "  <depend>rclcpp</depend>\n"
             "  <depend>std_msgs</depend>\n"
             "  <depend>realtime_tools</depend>\n"
             "  <depend>eigen</depend>\n"
             "  <depend>" + library_name + "</depend>\n"
-            "  <member_of_group>rosidl_interface_packages</member_of_group>\n"
-            "  <exec_depend>rosidl_default_runtime</exec_depend>\n"
+            "  <depend>" + messages_name + "</depend>\n"
             "  <export>\n"
             "    <build_type>ament_cmake</build_type>\n"
             "  </export>\n"
             "</package>\n";
 }
 
-std::string cmake_lists(const std::string& package_name, const std::string& robot_name, const std::string& library_name) {
+std::string cmake_lists(const std::string& package_name, const std::string& robot_name, const std::string& library_name,
+                        const std::string& messages_name) {
     return  "cmake_minimum_required(VERSION 3.16)\n"
             "project(" + package_name + ")\n\n"
             "find_package(ament_cmake REQUIRED)\n"
@@ -123,21 +83,13 @@ std::string cmake_lists(const std::string& package_name, const std::string& robo
             "find_package(realtime_tools REQUIRED)\n"
             "find_package(Eigen3 REQUIRED)\n"
             "find_package(" + library_name + " REQUIRED)\n"
-            "find_package(rosidl_default_generators REQUIRED)\n\n"
-            "rosidl_generate_interfaces(${PROJECT_NAME}\n"
-            "  \"msg/Float32Array.msg\"\n"
-            "  \"srv/GetValue.srv\"\n"
-            "  \"srv/SetValue.srv\"\n"
-            ")\n\n"
+            "find_package(" + messages_name + " REQUIRED)\n\n"
             "add_executable(" + robot_name + "_server_node src/" + robot_name + "_server_node.cpp)\n"
             "target_compile_features(" + robot_name + "_server_node PUBLIC cxx_std_17)\n"
             "target_link_libraries(" + robot_name + "_server_node Eigen3::Eigen " + library_name + "::" + library_name + ")\n"
-            "ament_target_dependencies(" + robot_name + "_server_node rclcpp std_msgs realtime_tools)\n"
-            "rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} \"rosidl_typesupport_cpp\")\n"
-            "target_link_libraries(" + robot_name + "_server_node \"${cpp_typesupport_target}\")\n\n"
+            "ament_target_dependencies(" + robot_name + "_server_node rclcpp std_msgs realtime_tools " + messages_name + ")\n\n"
             "install(TARGETS " + robot_name + "_server_node DESTINATION lib/${PROJECT_NAME})\n"
             "install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})\n"
-            "ament_export_dependencies(rosidl_default_runtime)\n"
             "ament_package()\n";
 }
 
@@ -158,26 +110,20 @@ std::string launch_file(const std::string& package_name, const std::string& robo
 std::string server_source(
     const std::string& package_name,
     const std::string& library_name,
+    const std::string& messages_name,
     const std::string& robot_name,
     int frequency,
     bool real_time,
-    const std::vector<std::string>& services,
-    const std::vector<std::string>& topics,
+    const ModelInterfaceCode& model,
     const std::map<std::string, std::string>& inputs,
-    const std::map<std::string, Function>& functions,
     const std::map<std::string, Parameter>& parameters) {
     std::ostringstream code;
-    string robot_name_lowerCase = boost::algorithm::to_lower_copy(robot_name);
 
     code << "#include <algorithm>\n#include <chrono>\n#include <cstdint>\n#include <functional>\n#include <memory>\n#include <string>\n#include <vector>\n\n"
          << "#include <pthread.h>\n#include <sched.h>\n#include <rclcpp/rclcpp.hpp>\n#include <realtime_tools/realtime_buffer.hpp>\n"
-         << "#include <" << package_name << "/msg/float32_array.hpp>\n#include <" << package_name << "/srv/get_value.hpp>\n#include <" << package_name << "/srv/set_value.hpp>\n"
+         << "#include <" << messages_name << "/msg/float32_array.hpp>\n" << model.includes
          << "#include <" << library_name << "/thunder_" << robot_name << ".h>\n\n"
-         << "namespace {\nusing FloatArray = " << package_name << "::msg::Float32Array;\n"
-         << "template<typename Matrix> std::vector<float> flatten_row_major(const Matrix& matrix) {\n"
-         << "  std::vector<float> values; values.reserve(matrix.rows() * matrix.cols());\n"
-         << "  for (Eigen::Index row = 0; row < matrix.rows(); ++row) for (Eigen::Index column = 0; column < matrix.cols(); ++column) values.push_back(static_cast<float>(matrix(row, column)));\n"
-         << "  return values;\n}\n"
+         << "namespace {\nusing FloatArray = " << messages_name << "::msg::Float32Array;\n" << model.helpers
          << "}  // namespace\n\n"
          << "class " << robot_name << "Server : public rclcpp::Node {\npublic:\n"
          << "  " << robot_name << "Server() : Node(\"" << robot_name << "_server\") {\n";
@@ -187,50 +133,7 @@ std::string server_source(
              << "\", rclcpp::QoS(1), [this](FloatArray::SharedPtr message) { " << input.first
              << "_buffer_.writeFromNonRT(message->data); });\n";
     }
-
-    for (const auto& name : services) {
-        if (functions.count(name)) {
-            const Function& function = functions.at(name);
-            int input_size = 0;
-            for (const auto& argument : function.explicit_args) input_size += argument.size();
-            code << "    get_" << name << "_service_ = create_service<" << package_name << "::srv::GetValue>(\"" << package_name << "/get_" << name
-                 << "\", [this](const std::shared_ptr<" << package_name << "::srv::GetValue::Request> request, std::shared_ptr<"
-                 << package_name << "::srv::GetValue::Response> response) {\n"
-                 << "      if (request->input.size() != " << input_size << ") { RCLCPP_WARN(get_logger(), \"get_" << name
-                 << " expects " << input_size << " explicit input values\"); return; }\n";
-            int offset = 0;
-            for (const auto& argument : function.explicit_args) {
-                code << "      Eigen::Matrix<double, " << argument.size() << ", 1> " << argument.name << ";\n"
-                     << "      for (std::size_t index = 0; index < " << argument.size() << "; ++index) " << argument.name
-                     << "(index) = request->input[" << offset << " + index];\n";
-                offset += argument.size();
-            }
-            code << "      const auto result = robot_.get_" << name << "(";
-            for (std::size_t index = 0; index < function.explicit_args.size(); ++index) {
-                if (index) code << ", ";
-                code << function.explicit_args[index].name;
-            }
-            code << "); response->value = flatten_row_major(result);\n    });\n";
-        } else if (parameters.count(name)) {
-            const int size = parameters.at(name).symb_size();
-            code << "    get_" << name << "_service_ = create_service<" << package_name << "::srv::GetValue>(\"" << package_name << "/get_" << name
-                 << "\", [this](const std::shared_ptr<" << package_name << "::srv::GetValue::Request>, std::shared_ptr<"
-                 << package_name << "::srv::GetValue::Response> response) { const auto value = robot_.get_" << name
-                 << "(); response->value.assign(value.data(), value.data() + " << size << "); });\n"
-                 << "    set_" << name << "_service_ = create_service<" << package_name << "::srv::SetValue>(\"" << package_name << "/set_" << name
-                 << "\", [this](const std::shared_ptr<" << package_name << "::srv::SetValue::Request> request, std::shared_ptr<"
-                 << package_name << "::srv::SetValue::Response> response) {\n"
-                 << "      if (request->value.size() != " << size << ") { response->success = false; response->message = \"Expected " << size << " values\"; return; }\n"
-                 << "      Eigen::Matrix<double, " << size << ", 1> value; for (std::size_t index = 0; index < " << size << "; ++index) value(index) = request->value[index];\n"
-                 << "      robot_.set_" << name << "(value); response->success = true;\n    });\n";
-        } else {
-            throw std::runtime_error("Internal error: unknown quantity '" + name + "' in ros_server_generator.services.");
-        }
-    }
-
-    for (const auto& name : topics) {
-        code << "    " << name << "_publisher_ = create_publisher<FloatArray>(\"" << package_name << "/" <<name << "\", rclcpp::QoS(1));\n";
-    }
+    code << model.create;
     code << "    timer_ = create_wall_timer(std::chrono::microseconds(" << (1000000 / frequency)
          << "), std::bind(&" << robot_name << "Server::on_timer, this));\n  }\n\nprivate:\n"
          << "  void on_timer() {\n";
@@ -240,23 +143,13 @@ std::string server_source(
              << "      Eigen::Matrix<double, " << size << ", 1> value; for (std::size_t index = 0; index < " << size << "; ++index) value(index) = (*latest)[index]; robot_.set_"
              << input.first << "(value);\n    }\n";
     }
-    for (const auto& name : topics) {
-        code << "    { FloatArray message;";
-        if (functions.count(name)) code << " const auto value = robot_.get_" << name << "(); message.data = flatten_row_major(value);";
-        else code << " const auto value = robot_.get_" << name << "(); message.data.assign(value.data(), value.data() + " << parameters.at(name).symb_size() << ");";
-        code << " " << name << "_publisher_->publish(message); }\n";
-    }
+    code << model.publish;
     code << "  }\n\n  thunder_" << robot_name << " robot_;\n  rclcpp::TimerBase::SharedPtr timer_;\n";
     for (const auto& input : inputs) {
         code << "  realtime_tools::RealtimeBuffer<std::vector<float>> " << input.first << "_buffer_;\n"
              << "  rclcpp::Subscription<FloatArray>::SharedPtr " << input.first << "_subscription_;\n";
     }
-    for (const auto& name : services) {
-        if (functions.count(name)) code << "  rclcpp::Service<" << package_name << "::srv::GetValue>::SharedPtr get_" << name << "_service_;\n";
-        else code << "  rclcpp::Service<" << package_name << "::srv::GetValue>::SharedPtr get_" << name << "_service_;\n"
-                  << "  rclcpp::Service<" << package_name << "::srv::SetValue>::SharedPtr set_" << name << "_service_;\n";
-    }
-    for (const auto& name : topics) code << "  rclcpp::Publisher<FloatArray>::SharedPtr " << name << "_publisher_;\n";
+    code << model.members;
     code << "};\n\nint main(int argc, char** argv) {\n  rclcpp::init(argc, argv);\n";
     if (real_time) {
         code << "  sched_param priority{}; priority.sched_priority = 25;\n"
@@ -281,8 +174,7 @@ void ROSServerGenerator::generate(const std::shared_ptr<Robot> robot) {
 
     // functions marked ignore have no getter in the generated robot class
     const std::map<std::string, Function> functions = generated_functions(*robot);
-    const std::vector<std::string> services = selected_names(config_["services"], functions, robot->parameters, "services", true);
-    const std::vector<std::string> topics = selected_names(config_["topics"], functions, robot->parameters, "topics", false);
+    const ModelInterface model = parse_model_interface(config_, functions, robot->parameters, "ros_server_generator", true);
     for (const auto& input : settings.inputs) {
         if (!robot->parameters.count(input.first)) throw std::runtime_error("ros_server_generator.inputs contains unknown parameter '" + input.first + "'.");
         if (robot->parameters.at(input.first).symb_size() == 0) throw std::runtime_error("Input parameter '" + input.first + "' has no runtime entries.");
@@ -293,30 +185,33 @@ void ROSServerGenerator::generate(const std::shared_ptr<Robot> robot) {
     const fs::path package_root = output_root / package_name;
     const fs::path source_dir = package_root / "src";
     fs::create_directories(source_dir);
-    fs::create_directories(package_root / "msg");
-    fs::create_directories(package_root / "srv");
     fs::create_directories(package_root / "launch");
 
     // The C++ robot of robot_generator, as its own package (shared with ros_control_generator), linked by the node.
     const std::string library_name = write_ros_library_package(output_root, robot_name, "ros_server_generator");
+    const std::string messages_name = ros_messages_package_name(robot_name);
 
-    write_file(package_root / "package.xml", package_xml(package_name, library_name));
-    write_file(package_root / "CMakeLists.txt", cmake_lists(package_name, robot_name, library_name));
-    write_file(package_root / "msg" / "Float32Array.msg", "float32[] data\n");
-    write_file(package_root / "srv" / "GetValue.srv", "float32[] input\n---\nfloat32[] value\n");
-    // write_file(package_root / "srv" / "GetValue.srv", "---\nfloat32[] value\n");
-    write_file(package_root / "srv" / "SetValue.srv", "float32[] value\n---\nbool success\nstring message\n");
+    write_file(package_root / "package.xml", package_xml(package_name, library_name, messages_name));
+    write_file(package_root / "CMakeLists.txt", cmake_lists(package_name, robot_name, library_name, messages_name));
     write_file(package_root / "launch" / (package_name + ".launch.py"), launch_file(package_name, robot_name));
 
     // - write the ROS server node - //
-    write_file(source_dir / (robot_name + "_server_node.cpp"), server_source(package_name, library_name, robot_name, settings.frequency,
-               settings.real_time, services, topics, settings.inputs, functions, robot->parameters));
+    // services and topics: the code shared with ros_control_generator, on the node itself
+    ModelInterfaceTarget target;
+    target.logger = "get_logger()";
+    target.robot = "robot_";
+    target.prefix = package_name + "/";
+    target.interfaces = messages_name;
+    const ModelInterfaceCode model_code = model_interface_code(model, target, functions, robot->parameters);
+    write_file(source_dir / (robot_name + "_server_node.cpp"), server_source(package_name, library_name, messages_name, robot_name, settings.frequency,
+               settings.real_time, model_code, settings.inputs, robot->parameters));
 
     if ((settings.copy_gen) && fs::exists("/home/thunder_dev/thunder_dynamics")) {
         const fs::path workspace = fs::path("/home/thunder_dev/thunder_dynamics") / "src" / "thunder_ros_test" / "src";
         fs::create_directories(workspace);
         fs::copy(package_root, workspace / package_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
         fs::copy(output_root / library_name, workspace / library_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        fs::copy(output_root / messages_name, workspace / messages_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     }
     debug_log("Generated ROS 2 package " + package_name, VERB_INFO);
 }

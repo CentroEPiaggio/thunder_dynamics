@@ -11,6 +11,8 @@
 8. the motion of 2 and back with adaptation on: par_REG must change and stay finite;
 9. FollowJointTrajectory (adaptation off): success, cancel, preemption by the topic, goal tolerance violated,
    goal over the limits rejected;
+10. model services and topics (example config: services M, G, q, par_REG, q_max; topic G at 100 Hz):
+   get_M, get_q, the G topic rate, set_par_REG reaches the estimate, set_q_max reaches the trajectory check.
 Phases 1-6 and 8 give zero velocities at the waypoints (positions only would get the spline, which does not stop).
 Prints the tracking error of each phase.
 """

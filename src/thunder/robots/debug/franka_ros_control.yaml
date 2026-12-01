@@ -43,6 +43,10 @@ ros_control_generator:
   copy_gen: false         # true: also copy the package into src/thunder_ros_control_test/src
   gen_test: false         # true: unit test of the algorithm headers in the package (colcon test)
   # joints: [...]         # URDF joints in q order; with urdf_loader they are taken from the URDF
+  # model services and topics, as ros_server_generator (none if not given), on ~/get_<name>, ~/set_<name>, ~/<name>
+  services: ['M', 'G', 'q', 'par_REG', 'q_max']
+  topics: ['G']
+  topics_frequency: 100.0  # Hz, required with topics
   parameters:             # defaults of the controller's ROS parameters, see docs/plugins/ros_control_plugin.md
     # The gains are not scaled by the mass matrix: tune each joint for the inertia it sees.
     # The "low" set of the earlier mact_controllers experiments (mact_common.yaml).

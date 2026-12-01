@@ -13,10 +13,14 @@ namespace thunder_ns {
 	 */
 	std::string ros_library_package_name(const std::string& robot_name);
 
+	/// Name of the package with the messages of the model topics and services: thunder_<robot>_interfaces.
+	std::string ros_messages_package_name(const std::string& robot_name);
+
 	/**
 	 * @brief Write the ament package thunder_<robot> in output_root: the C++ robot written by robot_generator
 	 * (thunder_<robot>.h/.cpp, <robot>_gen.h/.cpp, <robot>_conf.yaml, <robot>_par.yaml) as a shared library,
-	 * exported as thunder_<robot>::thunder_<robot>. Used by the ROS generators, which link it.
+	 * exported as thunder_<robot>::thunder_<robot>. Next to it, the package thunder_<robot>_interfaces with the messages of
+	 * the model topics and services (model_interface_files()). Used by the ROS generators, which depend on both.
 	 *
 	 * @param output_root <robot>_generatedFiles, where robot_generator wrote the robot
 	 * @param robot_name robot name

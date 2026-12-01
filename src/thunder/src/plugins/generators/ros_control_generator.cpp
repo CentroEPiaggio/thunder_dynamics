@@ -1,11 +1,13 @@
 #include "plugins/generators/ros_control_generator.h"
 #include "plugins/generators/common/ros_library_package.h"
+#include "plugins/generators/common/ros_model_interface.h"
 
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -19,7 +21,8 @@ namespace thunder_ns {
 namespace {
 
 // The controller source is not written here: it is a template in data/templates/ros_control_generator,
-// installed with thunder, where <ROBOT>, <PACKAGE>, <LIBRARY>, <NDOF>, <NUM_NODES>, <NPAR>, <JOINT_NAMES> are replaced.
+// installed with thunder, where <ROBOT>, <PACKAGE>, <LIBRARY>, <MESSAGES>, <NDOF>, <NUM_NODES>, <NPAR>, <JOINT_NAMES> are replaced,
+// and <MODEL_*> with the model services and topics (code shared with ros_server_generator, ros_model_interface).
 const std::string DEFAULT_TEMPLATE_PATH = "/usr/share/thunder_dynamics/templates/ros_control_generator";
 
 // template file -> file in the package ("<PACKAGE>" in the destination is replaced too)
@@ -63,6 +66,7 @@ struct GeneratorConfig {
     std::string template_path = DEFAULT_TEMPLATE_PATH;
     std::vector<std::string> joints;    // empty: from the urdf_loader property jointsUrdfName
     YAML::Node parameters;
+    double topics_frequency = 0.0;      // [Hz] of the model topics; required with topics
 };
 
 GeneratorConfig parse_config(const YAML::Node& config) {
@@ -75,6 +79,7 @@ GeneratorConfig parse_config(const YAML::Node& config) {
         throw std::runtime_error("ros_control_generator.parameters is required (k_p, k_v, robot_adds_gravity).");
     }
     result.parameters = config["parameters"];
+    if (config["topics_frequency"]) result.topics_frequency = config["topics_frequency"].as<double>();
     return result;
 }
 
@@ -279,11 +284,45 @@ void ROSControlGenerator::generate(const std::shared_ptr<Robot> robot) {
     check_model(functions, robot->parameters, ndof, num_nodes);
     const std::vector<std::string> joints = joint_names(settings, *robot, ndof);
     check_parameters(settings.parameters, ndof, num_nodes);
+    const ModelInterface model = parse_model_interface(config_, functions, robot->parameters, "ros_control_generator", false);
+    if (!model.topics.empty() && settings.topics_frequency <= 0.0) {
+        throw std::runtime_error("ros_control_generator.topics_frequency (Hz, > 0) is required with topics.");
+    }
 
     // - the robot library, as its own package (shared with ros_server_generator) - //
     const fs::path output_root = fs::current_path() / (robot_name + "_generatedFiles");
     const fs::path package_root = output_root / package_name;
     const std::string library_name = write_ros_library_package(output_root, robot_name, "ros_control_generator");
+    const std::string messages_name = ros_messages_package_name(robot_name);
+
+    // - model services and topics: on a second robot (model_), refreshed from the loop by update_model();
+    //   a parameter set by a service reaches the loop's robot through pass_parameter() / apply_parameter() - //
+    const std::set<std::string> loop_inputs = {"q", "dq", "ddq", "dqr", "ddqr"};   // set by the loop every cycle
+    ModelInterfaceTarget target;
+    target.node = "node->";
+    target.logger = "get_node()->get_logger()";
+    target.robot = "model_";
+    target.prefix = "~/";
+    target.interfaces = messages_name;
+    target.before_get = "update_model();";
+    target.read_only = loop_inputs;
+    std::vector<std::string> settable;    // index = `which` of pass_parameter()
+    target.set_parameter = [&settable](const std::string& name, int size) {
+        settable.push_back(name);
+        return "response->success = pass_parameter(" + std::to_string(settable.size() - 1) + ", value.data(), " +
+               std::to_string(size) + ", response->message); if (response->success) {model_.set_" + name + "(value);}";
+    };
+    const ModelInterfaceCode model_code = model_interface_code(model, target, functions, robot->parameters);
+    std::string apply;    // the loop's side: par_REG is the estimate pi_hat_, the others go to robot_
+    int max_size = 1;
+    for (std::size_t which = 0; which < settable.size(); ++which) {
+        const std::string& name = settable[which];
+        const int size = robot->parameters.at(name).symb_size();
+        max_size = std::max(max_size, size);
+        const std::string value = "Eigen::Map<const Eigen::Matrix<double, " + std::to_string(size) + ", 1>>(update.value.data())";
+        apply += "    case " + std::to_string(which) + ": " + (name == "par_REG" ? "pi_hat_ = " + value : "robot_.set_" + name + "(" + value + ")") +
+                 "; break;\n";
+    }
 
     // - controller from the templates - //
     std::string joint_list;
@@ -296,6 +335,15 @@ void ROSControlGenerator::generate(const std::shared_ptr<Robot> robot) {
         {"<NUM_NODES>", std::to_string(num_nodes)},
         {"<NPAR>", std::to_string(10 * num_nodes)},
         {"<JOINT_NAMES>", joint_list},
+        {"<MODEL_INTERFACE>", (model.services.empty() && model.topics.empty()) ? "false" : "true"},
+        {"<MODEL_TOPICS_FREQUENCY>", model.topics.empty() ? "0.0" : std::to_string(settings.topics_frequency)},
+        {"<MAX_PARAMETER_SIZE>", std::to_string(max_size)},
+        {"<MODEL_INCLUDES>", model_code.includes},
+        {"<MODEL_HELPERS>", model_code.helpers},
+        {"<MODEL_CREATE>", model_code.create},
+        {"<MODEL_PUBLISH>", model_code.publish},
+        {"<MODEL_MEMBERS>", model_code.members},
+        {"<MODEL_APPLY>", apply},
     };
     for (const auto& [source, destination] : TEMPLATE_FILES) {
         if (source == TEST_FILE && !settings.gen_test) {

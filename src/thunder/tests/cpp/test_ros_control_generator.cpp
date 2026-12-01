@@ -97,7 +97,8 @@ TEST(RosControlGenerator, WritesThePackage) {
     for (const auto& entry : fs::recursive_directory_iterator(package)) {
         if (!entry.is_regular_file()) continue;
         const std::string text = read(entry.path());
-        for (const char* placeholder : {"<ROBOT>", "<PACKAGE>", "<LIBRARY>", "<NDOF>", "<NUM_NODES>", "<NPAR>", "<JOINT_NAMES>"}) {
+        for (const char* placeholder : {"<ROBOT>", "<PACKAGE>", "<LIBRARY>", "<MESSAGES>", "<NDOF>", "<NUM_NODES>", "<NPAR>",
+                                        "<JOINT_NAMES>", "<MODEL_"}) {
             EXPECT_EQ(text.find(placeholder), std::string::npos) << placeholder << " left in " << entry.path();
         }
     }
@@ -124,7 +125,50 @@ TEST(RosControlGenerator, WritesThePackage) {
     EXPECT_NE(read(library / "include/thunder_chain/thunder_chain.h").find("get_ddq_max()"), std::string::npos);
     EXPECT_EQ(controller["adaptation"]["R_p_link"].as<std::vector<double>>().size(), 4u);
 
+    // no model services or topics unless configured; the messages package is written anyway (shared with the server)
+    EXPECT_NE(header.find("kModelInterface = false;"), std::string::npos);
+    EXPECT_EQ(read(package / "src/controller.cpp").find("get_M_service_"), std::string::npos);
+    for (const char* file : {"package.xml", "CMakeLists.txt", "msg/Float32Array.msg", "srv/GetValue.srv", "srv/SetValue.srv"}) {
+        EXPECT_TRUE(fs::exists(root / "chain_generatedFiles/thunder_chain_interfaces" / file)) << "missing thunder_chain_interfaces/" << file;
+    }
+
     fs::remove_all(root);
+}
+
+TEST(RosControlGenerator, ModelServicesAndTopics) {
+    YAML::Node config = fixture();
+    config["ros_control_generator"]["services"] = std::vector<std::string>{"reg_G", "q", "par_REG", "q_max"};
+    config["ros_control_generator"]["topics"] = std::vector<std::string>{"reg_G"};
+    config["ros_control_generator"]["topics_frequency"] = 50.0;
+    const fs::path root = run(config);
+    const fs::path package = root / "chain_generatedFiles" / "chain_controller";
+    const std::string header = read(package / "include/chain_controller/controller.hpp");
+    const std::string source = read(package / "src/controller.cpp");
+    EXPECT_NE(header.find("kModelInterface = true;"), std::string::npos);
+    EXPECT_NE(header.find("kModelTopicsFrequency = 50"), std::string::npos);
+    EXPECT_NE(header.find("kMaxParameterSize = 40;"), std::string::npos);    // par_REG
+    EXPECT_NE(header.find("#include <thunder_chain_interfaces/srv/get_value.hpp>"), std::string::npos);
+    EXPECT_NE(source.find("\"~/get_reg_G\""), std::string::npos);
+    EXPECT_NE(source.find("\"~/reg_G\""), std::string::npos);
+    // q is set by the loop: get only; par_REG and q_max are settable, applied by the loop
+    EXPECT_NE(source.find("\"~/get_q\""), std::string::npos);
+    EXPECT_EQ(source.find("\"~/set_q\""), std::string::npos);
+    EXPECT_NE(source.find("case 0: pi_hat_ = "), std::string::npos);
+    EXPECT_NE(source.find("case 1: robot_.set_q_max("), std::string::npos);
+    EXPECT_NE(read(package / "CMakeLists.txt").find("find_package(thunder_chain_interfaces REQUIRED)"), std::string::npos);
+    fs::remove_all(root);
+}
+
+TEST(RosControlGenerator, TopicsNeedAFrequency) {
+    YAML::Node config = fixture();
+    config["ros_control_generator"]["topics"] = std::vector<std::string>{"reg_G"};
+    expect_error(config, "topics_frequency (Hz, > 0) is required with topics");
+}
+
+TEST(RosControlGenerator, RejectsUnknownModelQuantities) {
+    YAML::Node config = fixture();
+    config["ros_control_generator"]["services"] = std::vector<std::string>{"reg_G", "not_a_quantity"};
+    expect_error(config, "ros_control_generator.services contains unknown robot quantity 'not_a_quantity'");
 }
 
 TEST(RosControlGenerator, TestOnlyWithGenTest) {
