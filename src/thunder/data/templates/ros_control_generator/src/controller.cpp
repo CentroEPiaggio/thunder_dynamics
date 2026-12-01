@@ -565,7 +565,7 @@ bool MactController::build_trajectory(const trajectory_msgs::msg::JointTrajector
   for (int k = first; k < num_points; ++k) {
     const auto & point = msg.points[k];
     const double t = rclcpp::Duration(point.time_from_start).seconds();
-    if (t <= previous_time) {reason = "time_from_start must be increasing, and positive after a first point at 0"; return false;}
+    if (t <= previous_time) {reason = "time_from_start must be positive and increasing (a first point at 0 only with later points)"; return false;}
     previous_time = t;
     if (static_cast<int>(point.positions.size()) != kNdof ||
       !(point.velocities.empty() || static_cast<int>(point.velocities.size()) == kNdof) ||
