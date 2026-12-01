@@ -177,14 +177,17 @@ void cubic_spline(Trajectory<N, M> & trajectory, const JointState<N> & start, do
 /// Samples per segment for the limit check.
 constexpr int kLimitCheckSamples = 100;
 
-/// Check every segment that will run, sampled, against the limits. Not real-time (builds a message).
+/// Check every segment that will run, sampled, against the limits. Not real-time (builds messages).
 /// The first segment runs only if the first waypoint is still ahead (t_start < times[0]).
-/// @return false and the reason when a limit is exceeded.
+/// Position and velocity limits reject the trajectory: false and the reason. Accelerations above ddq_max do not:
+/// the loop clamps the reference acceleration; `warning` then says where the largest one is (empty if none).
 template<int N, int M>
 bool within_limits(
   const Trajectory<N, M> & trajectory, const JointState<N> & start, double t_start,
-  const JointLimits<N> & limits, std::string & reason)
+  const JointLimits<N> & limits, std::string & reason, std::string & warning)
 {
+  double worst = 1.0;   // largest |ddq| / ddq_max found
+  warning.clear();
   for (int k = 0; k < trajectory.size; ++k) {
     if (k == 0 && t_start >= trajectory.times[0]) {continue;}
     const JointState<N> & from = (k == 0) ? start : trajectory.points[k - 1];
@@ -192,16 +195,20 @@ bool within_limits(
     const double T = trajectory.times[k] - t0;
     for (int i = 0; i <= kLimitCheckSamples; ++i) {
       const JointState<N> x = quintic(from, trajectory.points[k], T, T * i / kLimitCheckSamples);
+      const std::string where = "in segment " + std::to_string(k) + " at t = " +
+        std::to_string(t0 + T * i / kLimitCheckSamples) + " s";
       for (int j = 0; j < N; ++j) {
         const char * what = nullptr;
         if (x.q(j) < limits.q_min(j) || x.q(j) > limits.q_max(j)) {what = "position";}
         else if (std::abs(x.dq(j)) > limits.dq_max(j)) {what = "velocity";}
-        else if (std::abs(x.ddq(j)) > limits.ddq_max(j)) {what = "acceleration";}
         if (what) {
-          reason = std::string(what) + " limit of joint " + std::to_string(j) +
-            " exceeded in segment " + std::to_string(k) + " at t = " +
-            std::to_string(t0 + T * i / kLimitCheckSamples) + " s";
+          reason = std::string(what) + " limit of joint " + std::to_string(j) + " exceeded " + where;
           return false;
+        }
+        if (std::abs(x.ddq(j)) > worst * limits.ddq_max(j)) {
+          worst = std::abs(x.ddq(j)) / limits.ddq_max(j);
+          warning = "acceleration of joint " + std::to_string(j) + " up to " + std::to_string(std::abs(x.ddq(j))) +
+            " rad/s^2 " + where + " (limit " + std::to_string(limits.ddq_max(j)) + "): clamped";
         }
       }
     }

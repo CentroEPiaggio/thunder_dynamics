@@ -364,7 +364,10 @@ controller_interface::return_type MactController::update(const rclcpp::Time & ti
   }
   const double t = 1e-9 * static_cast<double>(now_ns - trajectory_origin_ns_);   // on the trajectory's time [s]
   if (following_) {reference_ = sample(trajectory, segment_start_, segment_start_time_, t);}
-  reference_.q = reference_.q.cwiseMax(limits.q_min).cwiseMin(limits.q_max);   // last safety, see trajectory_callback
+  reference_.q = reference_.q.cwiseMax(limits.q_min).cwiseMin(limits.q_max);   // last safety, see build_trajectory()
+  // The trajectory check does not reject accelerations above ddq_max: the feedforward acceleration is clamped here.
+  // q_d and dq_d are not changed; the feedback covers the difference.
+  reference_.ddq = reference_.ddq.cwiseMax(-limits.ddq_max).cwiseMin(limits.ddq_max);
   {
     std::unique_lock<std::mutex> lock(reference_mutex_, std::try_to_lock);
     if (lock.owns_lock()) {
@@ -603,7 +606,7 @@ bool MactController::build_trajectory(const trajectory_msgs::msg::JointTrajector
 
   // Checked from the last reference and time the loop reported, a few cycles before the loop takes it:
   // the first segment will start a little later and be a little shorter. The loop also clamps q_d to the limits.
-  if (!within_limits(incoming_, start, incoming_start_time_, joint_limits(model_), reason)) {return false;}
+  if (!within_limits(incoming_, start, incoming_start_time_, joint_limits(model_), reason, incoming_warning_)) {return false;}
 
   // No goal check unless an action goal sets it (accept_goal)
   incoming_.goal_position_tolerance.setZero();
@@ -617,6 +620,7 @@ void MactController::hand_over()
   const auto logger = get_node()->get_logger();
   incoming_.id = ++next_id_;
   trajectory_buffer_.writeFromNonRT(incoming_);
+  if (incoming_.size > 0 && !incoming_warning_.empty()) {RCLCPP_WARN(logger, "Trajectory: %s", incoming_warning_.c_str());}
   if (incoming_.size == 0) {
     RCLCPP_INFO(logger, "Stop: the reference holds its position");
   } else if (incoming_.times[0] == 0.0 && incoming_start_time_ == 0.0) {

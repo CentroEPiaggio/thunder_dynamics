@@ -127,6 +127,7 @@ private:
   realtime_tools::RealtimeBuffer<Traj> trajectory_buffer_;
   Traj incoming_;                        // filled by build_trajectory() (member: it is large)
   double incoming_start_time_ = 0.0;     // its time when built [s], for the log
+  std::string incoming_warning_;         // accelerations it will have clamped, for the log
   std::uint64_t next_id_ = 0;
   // loop -> goal timer: the last trajectory whose outcome is final, and whether it reached its goal
   std::atomic<std::uint64_t> finished_id_{0};

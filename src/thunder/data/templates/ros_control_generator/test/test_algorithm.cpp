@@ -79,21 +79,24 @@ TEST(Trajectory, LimitCheck)
   limits.q_max = V2::Constant(2.0);
   limits.dq_max = V2::Constant(2.0);
   limits.ddq_max = V2::Constant(6.0);
-  std::string reason;
-  EXPECT_TRUE(within_limits(trajectory, start, 0.0, limits, reason)) << reason;
+  std::string reason, warning;
+  EXPECT_TRUE(within_limits(trajectory, start, 0.0, limits, reason, warning)) << reason;
+  EXPECT_TRUE(warning.empty()) << warning;
 
   limits.dq_max = V2::Constant(1.8);
-  EXPECT_FALSE(within_limits(trajectory, start, 0.0, limits, reason));
+  EXPECT_FALSE(within_limits(trajectory, start, 0.0, limits, reason, warning));
   EXPECT_NE(reason.find("velocity"), std::string::npos) << reason;
 
+  // accelerations above ddq_max are not rejected: the loop clamps them, with a warning
   limits.dq_max = V2::Constant(2.0);
   limits.ddq_max = V2::Constant(5.0);
-  EXPECT_FALSE(within_limits(trajectory, start, 0.0, limits, reason));
-  EXPECT_NE(reason.find("acceleration"), std::string::npos) << reason;
+  EXPECT_TRUE(within_limits(trajectory, start, 0.0, limits, reason, warning)) << reason;
+  EXPECT_NE(warning.find("acceleration of joint"), std::string::npos) << warning;
+  EXPECT_NE(warning.find("clamped"), std::string::npos) << warning;
 
   limits.ddq_max = V2::Constant(6.0);
   limits.q_max = V2::Constant(0.9);
-  EXPECT_FALSE(within_limits(trajectory, start, 0.0, limits, reason));
+  EXPECT_FALSE(within_limits(trajectory, start, 0.0, limits, reason, warning));
   EXPECT_NE(reason.find("position"), std::string::npos) << reason;
 }
 
@@ -137,10 +140,10 @@ TEST(Trajectory, FirstPointPastJumpsOntoTheTrajectory)
   JointLimits<2> limits;
   limits.dq_max = V2::Constant(2.0);
   limits.ddq_max = V2::Constant(6.0);
-  std::string reason;
-  EXPECT_TRUE(within_limits(trajectory, start, t_start, limits, reason)) << reason;
-  // the same first point reached in 0.01 s does run and fails
-  EXPECT_FALSE(within_limits(trajectory, start, 0.99, limits, reason));
+  std::string reason, warning;
+  EXPECT_TRUE(within_limits(trajectory, start, t_start, limits, reason, warning)) << reason;
+  // the same first point reached in 0.01 s does run and fails (velocity)
+  EXPECT_FALSE(within_limits(trajectory, start, 0.99, limits, reason, warning));
 }
 
 TEST(CubicSpline, StraightLineIsExact)

@@ -13,6 +13,8 @@
    goal over the limits rejected;
 10. model services and topics (example config: services M, G, q, par_REG, q_max; topic G at 100 Hz):
    get_M, get_q, the G topic rate, set_par_REG reaches the estimate, set_q_max reaches the trajectory check.
+11. accelerations above ddq_max (10 rad/s^2 in the example) are accepted and clamped: 0.3 rad in 0.35 s
+   (peak 14.1 rad/s^2, 1.6 rad/s): max |ddq_d| must stay at 10, the reference must reach the target.
 Phases 1-6 and 8 give zero velocities at the waypoints (positions only would get the spline, which does not stop).
 Prints the tracking error of each phase.
 """
@@ -275,6 +277,14 @@ def main():
     node.send([(here + 0.3, rest, 2.0)])
     node.spin_for(3.0)
     print(f'    q_max restored: the same trajectory moved the reference by {np.abs(np.array(node.state.reference.positions) - here).max():.3f} rad (expected 0.3)')
+
+    # 11. accelerations above ddq_max: clamped, not rejected
+    here = np.array(node.state.reference.positions)
+    target = here + 0.3 * np.where(here > q0 + 1e-3, -1.0, 1.0)
+    node.send([(target, rest, 0.35)])
+    node.phase('11. 0.3 rad in 0.35 s, ddq above the limit, + 0.65 s hold', 1.0)
+    print(f'    max |ddq_d| [rad/s^2] {np.abs(np.array(node.accelerations)).max():.3f} (limit 10, unclamped 14.1); '
+          f'reference - target at the end [rad] {np.abs(np.array(node.state.reference.positions) - target).max():.1e}')
     rclpy.shutdown()
 
 
