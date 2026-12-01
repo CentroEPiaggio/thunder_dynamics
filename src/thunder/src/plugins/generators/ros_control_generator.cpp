@@ -330,6 +330,7 @@ void ROSControlGenerator::generate(const std::shared_ptr<Robot> robot) {
     const std::map<std::string, std::string> values = {
         {"<PACKAGE>", package_name},
         {"<LIBRARY>", library_name},
+        {"<MESSAGES>", messages_name},
         {"<ROBOT>", robot_name},
         {"<NDOF>", std::to_string(ndof)},
         {"<NUM_NODES>", std::to_string(num_nodes)},
@@ -365,6 +366,7 @@ void ROSControlGenerator::generate(const std::shared_ptr<Robot> robot) {
         if (!settings.gen_test) fs::remove(workspace / package_name / TEST_FILE);
         fs::copy(package_root, workspace / package_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
         fs::copy(output_root / library_name, workspace / library_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        fs::copy(output_root / messages_name, workspace / messages_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     }
     debug_log("Generated ros2_control package " + package_name, VERB_INFO);
 }

@@ -6,9 +6,9 @@
 #include <stdexcept>
 
 #include <rclcpp/rclcpp.hpp>
-#include <rrr_server/msg/float32_array.hpp>
-#include <rrr_server/srv/get_value.hpp>
-#include <rrr_server/srv/set_value.hpp>
+#include <thunder_rrr_interfaces/msg/float32_array.hpp>
+#include <thunder_rrr_interfaces/srv/get_value.hpp>
+#include <thunder_rrr_interfaces/srv/set_value.hpp>
 
 using namespace std::chrono_literals;
 
@@ -45,15 +45,15 @@ int main(int argc, char* argv[]) {
 	auto node = std::make_shared<rclcpp::Node>("rrr_service_client");
 
 	try {
-		const auto set_q = node->create_client<rrr_server::srv::SetValue>("/rrr_server/set_q");
-		const auto get_q = node->create_client<rrr_server::srv::GetValue>("/rrr_server/get_q");
-		const auto get_M = node->create_client<rrr_server::srv::GetValue>("/rrr_server/get_M");
+		const auto set_q = node->create_client<thunder_rrr_interfaces::srv::SetValue>("/rrr_server/set_q");
+		const auto get_q = node->create_client<thunder_rrr_interfaces::srv::GetValue>("/rrr_server/get_q");
+		const auto get_M = node->create_client<thunder_rrr_interfaces::srv::GetValue>("/rrr_server/get_M");
 
 		wait_for_service_or_throw(set_q, node, "/rrr_server/set_q");
 		wait_for_service_or_throw(get_q, node, "/rrr_server/get_q");
 		wait_for_service_or_throw(get_M, node, "/rrr_server/get_M");
 
-		auto set_request = std::make_shared<rrr_server::srv::SetValue::Request>();
+		auto set_request = std::make_shared<thunder_rrr_interfaces::srv::SetValue::Request>();
         // random values for q
 		static std::mt19937 generator(std::random_device{}());
 		static std::uniform_real_distribution<float> distribution(-10.0F, 10.0F);
@@ -64,10 +64,10 @@ int main(int argc, char* argv[]) {
 			throw std::runtime_error("set_q rejected the request: " + set_response->message);
 		}
 
-		auto q_response = wait_for_response(node, get_q->async_send_request(std::make_shared<rrr_server::srv::GetValue::Request>()), "/rrr_server/get_q");
+		auto q_response = wait_for_response(node, get_q->async_send_request(std::make_shared<thunder_rrr_interfaces::srv::GetValue::Request>()), "/rrr_server/get_q");
 		RCLCPP_INFO(node->get_logger(), "q = [%.3f, %.3f, %.3f]", q_response->value.at(0), q_response->value.at(1), q_response->value.at(2));
 
-		auto m_response = wait_for_response(node, get_M->async_send_request(std::make_shared<rrr_server::srv::GetValue::Request>()), "/rrr_server/get_M");
+		auto m_response = wait_for_response(node, get_M->async_send_request(std::make_shared<thunder_rrr_interfaces::srv::GetValue::Request>()), "/rrr_server/get_M");
 		RCLCPP_INFO(node->get_logger(), "M has %zu row-major values", m_response->value.size());
 		for (std::size_t index = 0; index < m_response->value.size(); ++index) {
 			RCLCPP_INFO(node->get_logger(), "M[%zu] = %.6f", index, m_response->value[index]);

@@ -21,6 +21,7 @@
   <depend>std_srvs</depend>
   <depend>trajectory_msgs</depend>
   <depend><LIBRARY></depend>
+  <depend><MESSAGES></depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
 

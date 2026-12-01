@@ -25,6 +25,7 @@ foreach(dependency IN ITEMS ${DEPENDENCIES})
 endforeach()
 find_package(Eigen3 REQUIRED)
 find_package(<LIBRARY> REQUIRED)    # the robot library, generated next to this package
+find_package(<MESSAGES> REQUIRED)   # messages of the model services and topics, generated next to it
 
 add_library(${PROJECT_NAME} SHARED
   src/controller.cpp
@@ -40,7 +41,7 @@ if(hardware_interface_VERSION VERSION_GREATER_EQUAL 4.27.0)
   target_compile_definitions(${PROJECT_NAME} PRIVATE THUNDER_GET_OPTIONAL)
 endif()
 message(STATUS "hardware_interface ${hardware_interface_VERSION}")
-ament_target_dependencies(${PROJECT_NAME} PUBLIC ${DEPENDENCIES})
+ament_target_dependencies(${PROJECT_NAME} PUBLIC ${DEPENDENCIES} <MESSAGES>)
 
 pluginlib_export_plugin_description_file(controller_interface <PACKAGE>.xml)
 
@@ -62,5 +63,5 @@ if(BUILD_TESTING AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test/test_algorithm.cpp)
 endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_dependencies(${DEPENDENCIES} Eigen3 <LIBRARY>)
+ament_export_dependencies(${DEPENDENCIES} Eigen3 <LIBRARY> <MESSAGES>)
 ament_package()

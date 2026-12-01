@@ -30,6 +30,8 @@ from control_msgs.msg import JointTolerance, JointTrajectoryControllerState
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from std_msgs.msg import Float64MultiArray
+from thunder_franka_interfaces.msg import Float32Array
+from thunder_franka_interfaces.srv import GetValue, SetValue
 from std_srvs.srv import SetBool
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
