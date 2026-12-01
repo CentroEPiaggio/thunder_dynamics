@@ -270,7 +270,15 @@ CallbackReturn MactController::on_deactivate(const rclcpp_lifecycle::State &)
     std::lock_guard<std::mutex> lock(reference_mutex_);
     snapshot_valid_ = false;
   }
-  for (auto & command : effort_) {(void)command.get().set_value(0.0);}
+  if (robot_adds_gravity_) {gravity_.setZero();}   // the robot adds its own gravity
+  else {
+    reg_G_ = robot_.get_reg_G();
+    gravity_ = reg_G_ * pi_hat_;
+  }
+  for (int j=0; j < kNdof; ++j) {
+    (void)effort_[j].get().set_value(gravity_(j));
+  }
+  // for (auto & command : effort_) {(void)command.get().set_value(0.0);}
   return CallbackReturn::SUCCESS;
 }
 
