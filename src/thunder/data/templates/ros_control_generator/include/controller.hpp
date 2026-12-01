@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <controller_interface/controller_interface.hpp>
@@ -45,6 +46,8 @@ inline const std::array<const char *, kNdof> kJointNames = {<JOINT_NAMES>};
 constexpr bool kModelInterface = <MODEL_INTERFACE>;
 constexpr double kModelTopicsFrequency = <MODEL_TOPICS_FREQUENCY>;   // [Hz]; 0: no topics
 constexpr int kMaxParameterSize = <MAX_PARAMETER_SIZE>;              // largest parameter a service can set
+// parameters of the robot class and their sizes, as in <ROBOT>_par.yaml (loaded at configure)
+inline const std::vector<std::pair<std::string, int>> kRobotParameters = {<ROBOT_PARAMETERS>};
 
 using Vec = Vector<kNdof>;
 using VecPar = Vector<kNpar>;
@@ -71,6 +74,7 @@ public:
 
 private:
   bool read_parameters();
+  bool load_robot_parameters(const std::string & file);
   static Limits joint_limits(thunder_<ROBOT> & robot);   // trajectory limits from the robot class
   // reference input (not real-time): topic and action share build_trajectory() and hand_over()
   bool build_trajectory(const trajectory_msgs::msg::JointTrajectory & msg, std::string & reason);
@@ -105,6 +109,7 @@ private:
   VecPar r_p_;
   bool use_measured_torque_ = false;     // claim <joint>/effort state: see state_interface_configuration()
   double dq_cutoff_hz_ = 0.0, ddq_cutoff_hz_ = 0.0;
+  std::string robot_parameters_;         // <ROBOT>_par.yaml to load; empty: the copy in this package's config
 
   // --- interfaces, in the order of joints_ --- //
   std::vector<std::reference_wrapper<hardware_interface::LoanedStateInterface>> position_, velocity_, effort_state_;

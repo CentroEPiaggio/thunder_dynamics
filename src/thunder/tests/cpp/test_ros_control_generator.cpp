@@ -98,7 +98,7 @@ TEST(RosControlGenerator, WritesThePackage) {
         if (!entry.is_regular_file()) continue;
         const std::string text = read(entry.path());
         for (const char* placeholder : {"<ROBOT>", "<PACKAGE>", "<LIBRARY>", "<MESSAGES>", "<NDOF>", "<NUM_NODES>", "<NPAR>",
-                                        "<JOINT_NAMES>", "<MODEL_"}) {
+                                        "<JOINT_NAMES>", "<MODEL_", "<ROBOT_PARAMETERS>", "<CHECK_PAR_REG>"}) {
             EXPECT_EQ(text.find(placeholder), std::string::npos) << placeholder << " left in " << entry.path();
         }
     }
@@ -124,6 +124,11 @@ TEST(RosControlGenerator, WritesThePackage) {
     EXPECT_FALSE(controller["limits"]);
     EXPECT_NE(read(library / "include/thunder_chain/thunder_chain.h").find("get_ddq_max()"), std::string::npos);
     EXPECT_EQ(controller["adaptation"]["R_p_link"].as<std::vector<double>>().size(), 4u);
+
+    // the robot's parameter file, loaded at configure, with the size of every parameter
+    EXPECT_TRUE(fs::exists(package / "config/chain_par.yaml"));
+    EXPECT_NE(header.find("{\"q_max\", 2}"), std::string::npos);
+    EXPECT_NE(header.find("{\"par_REG\", 40}"), std::string::npos);
 
     // no model services or topics unless configured; the messages package is written anyway (shared with the server)
     EXPECT_NE(header.find("kModelInterface = false;"), std::string::npos);

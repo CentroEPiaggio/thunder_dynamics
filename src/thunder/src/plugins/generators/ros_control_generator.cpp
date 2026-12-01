@@ -58,6 +58,7 @@ const std::map<std::string, ParameterSpec> CONTROLLER_PARAMETERS = {
     {"adaptation.R_p_param", {Kind::VECTOR_10, false}},
     {"filters.dq_cutoff_hz", {Kind::DOUBLE, false}},
     {"filters.ddq_cutoff_hz", {Kind::DOUBLE, false}},
+    {"robot_parameters", {Kind::STRING, false}},
 };
 
 struct GeneratorConfig {
@@ -324,6 +325,24 @@ void ROSControlGenerator::generate(const std::shared_ptr<Robot> robot) {
                  "; break;\n";
     }
 
+    // - the robot's parameter file, loaded at configure: name and size of every parameter of the class - //
+    std::string robot_parameters;
+    for (const auto& [name, parameter] : robot->parameters) {
+        if (parameter.symb_size() == 0) continue;
+        robot_parameters += (robot_parameters.empty() ? "{\"" : ", {\"") + name + "\", " + std::to_string(parameter.symb_size()) + "}";
+    }
+    // par_DYN and par_REG are independent parameters of the class; with dyn_builder, warn if they disagree
+    const std::string check_par_reg = !functions.count("dyn2reg") ? "" :
+        "  {\n"
+        "    const VecPar par_reg = robot_.get_par_REG();\n"
+        "    Eigen::Index i = 0;\n"
+        "    const double difference = (VecPar(robot_.get_dyn2reg()) - par_reg).cwiseAbs().maxCoeff(&i);\n"
+        "    if (difference > 1e-9 * (1.0 + std::abs(par_reg(i)))) {\n"
+        "      RCLCPP_WARN(node->get_logger(), \"par_REG differs from dyn2reg(par_DYN) by up to %g (entry %ld): the controller \"\n"
+        "        \"uses par_REG\", difference, static_cast<long>(i));\n"
+        "    }\n"
+        "  }\n";
+
     // - controller from the templates - //
     std::string joint_list;
     for (const auto& joint : joints) joint_list += (joint_list.empty() ? "\"" : ", \"") + joint + "\"";
@@ -345,6 +364,8 @@ void ROSControlGenerator::generate(const std::shared_ptr<Robot> robot) {
         {"<MODEL_PUBLISH>", model_code.publish},
         {"<MODEL_MEMBERS>", model_code.members},
         {"<MODEL_APPLY>", apply},
+        {"<ROBOT_PARAMETERS>", robot_parameters},
+        {"<CHECK_PAR_REG>", check_par_reg},
     };
     for (const auto& [source, destination] : TEMPLATE_FILES) {
         if (source == TEST_FILE && !settings.gen_test) {
@@ -359,6 +380,9 @@ void ROSControlGenerator::generate(const std::shared_ptr<Robot> robot) {
     const auto nodes = robot->get<std::vector<std::string>>("jointsName");
     write_file(package_root / "config" / (package_name + ".yaml"),
                parameter_file(package_name, robot_name, joints, settings.parameters, nodes));
+    // the robot's parameters, loaded at configure (ROS parameter robot_parameters: empty = this copy)
+    fs::copy_file(output_root / library_name / "config" / (robot_name + "_par.yaml"),
+                  package_root / "config" / (robot_name + "_par.yaml"), fs::copy_options::overwrite_existing);
 
     if (settings.copy_gen && fs::exists("/home/thunder_dev/thunder_dynamics")) {
         const fs::path workspace = fs::path("/home/thunder_dev/thunder_dynamics") / "src" / "thunder_ros_control_test" / "src";

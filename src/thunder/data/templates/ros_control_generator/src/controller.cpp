@@ -8,7 +8,9 @@
 #include <map>
 #include <thread>
 
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <controller_interface/helpers.hpp>
+#include <yaml-cpp/yaml.h>
 
 namespace <PACKAGE> {
 
@@ -111,6 +113,7 @@ CallbackReturn MactController::on_init()
   declare(node, "adaptation.R_p_param", std::vector<double>(10, 0.0));
   declare(node, "filters.dq_cutoff_hz", 0.0);
   declare(node, "filters.ddq_cutoff_hz", 0.0);
+  declare(node, "robot_parameters", std::string(""));
   return CallbackReturn::SUCCESS;
 }
 
@@ -156,6 +159,7 @@ bool MactController::read_parameters()
 
   dq_cutoff_hz_ = node->get_parameter("filters.dq_cutoff_hz").as_double();
   ddq_cutoff_hz_ = node->get_parameter("filters.ddq_cutoff_hz").as_double();
+  robot_parameters_ = node->get_parameter("robot_parameters").as_string();
   return true;
 }
 
@@ -170,11 +174,50 @@ Limits MactController::joint_limits(thunder_<ROBOT> & robot)
   return limits;
 }
 
+bool MactController::load_robot_parameters(const std::string & file)
+{
+  // Checked before loading: load_par() stops at the first missing parameter, with the earlier ones already
+  // changed, and does not check the sizes.
+  const auto logger = get_node()->get_logger();
+  auto fail = [&](const std::string & why) {
+      RCLCPP_WARN(logger, "Robot parameters not loaded from %s (%s): the values compiled in the class are used",
+        file.c_str(), why.c_str());
+      return false;
+    };
+  YAML::Node yaml;
+  try {
+    yaml = YAML::LoadFile(file);
+  } catch (const YAML::Exception & error) {
+    return fail(error.what());
+  }
+  for (const auto & [name, size] : kRobotParameters) {
+    const YAML::Node value = yaml[name];
+    if (!value || !value.IsSequence() || static_cast<int>(value.size()) != size) {
+      return fail("'" + name + "' missing or not " + std::to_string(size) + " values");
+    }
+    try {
+      value.as<std::vector<double>>();
+    } catch (const YAML::Exception &) {
+      return fail("'" + name + "' is not a list of numbers");
+    }
+  }
+  if (!robot_.load_par(file) || !model_.load_par(file)) {return fail("load_par failed");}
+  return true;
+}
+
 CallbackReturn MactController::on_configure(const rclcpp_lifecycle::State &)
 {
   if (!read_parameters()) {return CallbackReturn::ERROR;}
   auto node = get_node();
 
+  // Robot parameters (limits, par_REG, kinematics, ...) from <ROBOT>_par.yaml, so they can change without regenerating.
+  // On error the values compiled in the class are kept.
+  std::string file = robot_parameters_;
+  if (file.empty()) {file = ament_index_cpp::get_package_share_directory("<PACKAGE>") + "/config/<ROBOT>_par.yaml";}
+  if (load_robot_parameters(file)) {
+    RCLCPP_INFO(node->get_logger(), "Robot parameters loaded from %s", file.c_str());
+  }
+<CHECK_PAR_REG>
   pi_nominal_ = robot_.get_par_REG();
   model_snapshot_.pi_hat = pi_nominal_;
 

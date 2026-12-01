@@ -122,12 +122,23 @@ The required ones depend on the robot and have no default in the controller; the
 | `adaptation.R_t` | | `n` | Default ones |
 | `adaptation.R_p_link`, `adaptation.R_p_param` | | `N`, 10 | `R_p = R_p_link[node] R_p_param[k]`, `k` over `[m, m c_x, m c_y, m c_z, Ixx, Ixy, Ixz, Iyy, Iyz, Izz]`. Default zeros |
 | `filters.dq_cutoff_hz`, `filters.ddq_cutoff_hz` | | scalar | First-order low-pass [Hz]; `<= 0` means no filtering. Default `0` |
+| `robot_parameters` | | string | `<robot>_par.yaml` loaded at configure (see [Robot parameters](#robot-parameters)). Default empty: `config/<robot>_par.yaml` of this package |
 
 The rate of the loop is the controller manager's `update_rate`; the loop uses the measured period.
 
 ### Joint limits
 
-The controller uses the limits of the robot class, the parameters `q_min`, `q_max`, `dq_max`, `ddq_max`, `tau_max`, `dtau_max` added by the loaders (see [`urdf_loader`](urdf_loader_plugin.md#joint-limits)): from the URDF `<limit>` with `urdf_loader`, from the `limits` key of the loader configuration otherwise. A limit not given is infinite: no limit. They are read from the robot object where they are used (in every cycle and when a trajectory arrives), not copied at configuration, since they are runtime parameters that can be changed; nothing changes them while the controller runs yet. The controller does not read the URDF.
+The controller uses the limits of the robot class, the parameters `q_min`, `q_max`, `dq_max`, `ddq_max`, `tau_max`, `dtau_max` added by the loaders (see [`urdf_loader`](urdf_loader_plugin.md#joint-limits)): from the URDF `<limit>` with `urdf_loader`, from the `limits` key of the loader configuration otherwise. A limit not given is infinite: no limit. They are read from the robot object where they are used (in every cycle and when a trajectory arrives), not copied at configuration, since they are runtime parameters: they come from the parameter file at configure and can be changed by `set_` services. The controller does not read the URDF.
+
+### Robot parameters
+
+At configure the controller loads the robot's parameter file (`<robot>_par.yaml`, written by `robot_generator`) into its robot and into the robot of the model services: limits, `par_REG`, `par_DYN`, kinematics, gravity. They can then change without regenerating.
+
+- The file: the ROS parameter `robot_parameters`; empty (default) means the copy the generator puts in `config/<robot>_par.yaml` of the controller package (installed in its share folder: edit the source and rebuild, or point `robot_parameters` to another file).
+- The file is checked before loading: every parameter of the class present, with its size. Otherwise a warning names the file and the parameter, and the values compiled in the class are used.
+- `par_DYN` (mass, centre of mass, inertia per link) and `par_REG` (the regressor parameters) are independent parameters of the class and both are loaded. The controller uses `par_REG` (the nominal `pi_0` and the start of the estimate). With `dyn_builder` in the pipeline, a warning says when `par_REG` differs from `dyn2reg(par_DYN)`.
+- The state entries of the file (`q`, `dq`, ...) are loaded too, and overwritten by the loop.
+- A configure after a cleanup reloads the file.
 
 ### ROS 2 distribution
 
@@ -147,7 +158,7 @@ An end effector or payload with unknown inertia: keep its link symbolic in `urdf
   include/<robot>_controller/  controller.hpp, mact.hpp, trajectory.hpp, filter.hpp
   src/  controller.cpp
   test/ test_algorithm.cpp                                  # only with gen_test: true
-  config/ <robot>_controller.yaml
+  config/ <robot>_controller.yaml, <robot>_par.yaml          # ROS parameters; robot parameters loaded at configure
 thunder_<robot>/                                            # the robot library, linked by the controller
 thunder_<robot>_interfaces/                                       # messages of the model services and topics
 ```

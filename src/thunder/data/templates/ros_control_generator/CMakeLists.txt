@@ -6,6 +6,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(DEPENDENCIES
+  ament_index_cpp
   control_msgs
   controller_interface
   hardware_interface
