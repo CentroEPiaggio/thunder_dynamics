@@ -1,4 +1,5 @@
 general:
+	☐ port the thunder version to the generated artifacts
 	☐ properties of robot should be static! They cannot change between istances.
 	☐ check all the functions that does not change the class should be const (e.g. size())
 	☐ if thunder is not executed into a container and there is the copy_gen flag, Some files could be created into "/home/thunder_dev/thunder_dynamics/"

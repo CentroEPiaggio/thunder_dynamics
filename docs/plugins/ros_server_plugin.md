@@ -22,16 +22,19 @@ ros_server_generator: # plugin configuration
   topics: [M, q]      # exposed topics (default no one)
 ```
 
-The packages are written to `<robot>_generatedFiles/`. `copy_gen: true` also copies both to `src/thunder_ros_test/src/`, ready for a colcon build. Lowercase is enforced in the robot name to be a valid ROS 2 package-name prefix: lowercase letters, digits, and underscores.
+The packages are written to `<robot>_generatedFiles/`. `copy_gen: true` also copies the three packages to `src/thunder_ros_test/src/`, ready for a colcon build. Lowercase is enforced in the robot name to be a valid ROS 2 package-name prefix: lowercase letters, digits, and underscores.
 
 ```
-<robot>_server/                 # the node: src/<robot>_server_node.cpp, msg/, srv/, launch/, CMakeLists.txt, package.xml
+<robot>_server/                 # the node: src/<robot>_server_node.cpp, launch/, CMakeLists.txt, package.xml
 thunder_<robot>/                # the robot library, linked as thunder_<robot>::thunder_<robot>
+thunder_<robot>_interfaces/           # msg/Float32Array.msg, srv/GetValue.srv, srv/SetValue.srv
   include/thunder_<robot>/ thunder_<robot>.h, <robot>_gen.h
   src/ thunder_<robot>.cpp, <robot>_gen.cpp
   config/ <robot>_conf.yaml, <robot>_par.yaml
   CMakeLists.txt, package.xml
 ```
+
+The message types are in `thunder_<robot>_interfaces` (e.g. `thunder_rrr_interfaces/srv/GetValue`), shared with the model services of [`ros_control_generator`](ros_control_plugin.md#model-services-and-topics); the code that writes the services and topics is shared too (`common/ros_model_interface`). Until 2026-12 they were in `<robot>_server` (`<robot>_server/srv/GetValue`): update the clients. They cannot be in `thunder_<robot>`: its C++ namespace would clash with the robot class `thunder_<robot>`.
 
 `thunder_<robot>` has the structure of `thunder_franka` in [test_robot_server](https://github.com/CentroEPiaggio/test_robot_server). Other packages can use the robot with `find_package(thunder_<robot>)`, `target_link_libraries(<target> thunder_<robot>::thunder_<robot>)` and `#include <thunder_<robot>/thunder_<robot>.h>`. The generated `<robot>_gen.cpp` is compiled with `-O2`, set by the cache variable `THUNDER_GEN_OPTIONS` (e.g. `colcon build --cmake-args "-DTHUNDER_GEN_OPTIONS=-O3;-march=native"`).
 
@@ -48,7 +51,7 @@ inputs:
   q: /robot/q
 ```
 
-Input messages are float32[] and the message is in the package folder. Runtime parameters are normally vectors. If a matrix parameter is added in a future model, its data is also accepted as a flattened row-major array. A parameter must have symbolic entries in the configuration yaml file to appear in `inputs`, `services`, or `topics`.
+Input messages are float32[] (`thunder_<robot>_interfaces/msg/Float32Array`). Runtime parameters are normally vectors. If a matrix parameter is added in a future model, its data is also accepted as a flattened row-major array. A parameter must have symbolic entries in the configuration yaml file to appear in `inputs`, `services`, or `topics`.
 
 `services` is a list of function and parameter names. When omitted, every function and every runtime parameter is exposed. An explicitly empty list creates no services. `topics` is a list of function and parameter names and defaults to no publishers. Unknown, duplicate, or non-runtime parameter names are rejected during generation. Functions marked `ignore` (see [`robot_generator`](robot_generator_plugin.md)) have no getter in the robot class, so they are left out and count as unknown.
 

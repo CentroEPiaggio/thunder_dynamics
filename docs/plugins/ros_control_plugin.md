@@ -94,6 +94,18 @@ Differences: tolerances come from the goal only; a value `<= 0` is not checked, 
 | `copy_gen` | `false` | Also copy the package into `src/thunder_ros_control_test/src` (inside the Thunder dev container) |
 | `gen_test` | `false` | Write `test/test_algorithm.cpp`, the unit test of the algorithm headers. With `false`, a test left by an earlier generation is removed |
 | `template_path` | `/usr/share/thunder_dynamics/templates/ros_control_generator` | Folder of the templates, installed with thunder (`make install`) |
+| `services` | none | Model quantities served on `~/get_<name>` and `~/set_<name>`, see [below](#model-services-and-topics) |
+| `topics` | none | Model quantities published on `~/<name>` |
+| `topics_frequency` | required with `topics` | Rate of the topics [Hz] |
+
+### Model services and topics
+
+The controller can answer model requests like the [Robot Server](ros_server_plugin.md): the same `services` and `topics` keys, the same message types (`thunder_<robot>_interfaces`) and the same generated code (`common/ros_model_interface`). Unlike the server, none is exposed unless listed. Names are under the controller's node: `/<robot>_controller/get_M`, `/<robot>_controller/G`.
+
+- They run outside the loop, in the controller node's executor, on a **second robot** (`model_`). Before every request and every topic publication it takes, from the last snapshot of the loop: `q`, `dq` (filtered), `ddq` (filtered), `dqr`, `ddqr` (the reference velocity and acceleration) and `par_REG` = the current estimate `pi_hat`. The loop writes the snapshot with a `try_lock` (it never waits). The Robot Server is independent: one model for the whole graph is a separate `<robot>_server`.
+- `q`, `dq`, `ddq`, `dqr`, `ddqr` are set by the loop every cycle: they have `get_` only.
+- `set_<parameter>` changes the model of the loop: the loop applies it at its next cycle (one at a time; the service waits for it, at most 100 ms) and `model_` takes the same value. `set_par_REG` sets the estimate `pi_hat` (e.g. an identified model, or to reset the adaptation); the nominal `par_REG` that removes the robot's gravity stays as generated. A limit (`set_q_max`, ...) applies to the next trajectories and to the loop's clamps. The set fails while the controller is not running.
+- The trajectory check reads the limits from `model_`, the loop from its own robot: a set reaches both.
 
 ### Controller parameters
 
@@ -137,9 +149,10 @@ An end effector or payload with unknown inertia: keep its link symbolic in `urdf
   test/ test_algorithm.cpp                                  # only with gen_test: true
   config/ <robot>_controller.yaml
 thunder_<robot>/                                            # the robot library, linked by the controller
+thunder_<robot>_interfaces/                                       # messages of the model services and topics
 ```
 
-The robot is written as its own package `thunder_<robot>` (a shared library), the same one `ros_server_generator` writes and links; see the [ROS Server docs](ros_server_plugin.md) for its content. `copy_gen` copies both packages.
+The robot is written as its own package `thunder_<robot>` (a shared library), the same one `ros_server_generator` writes and links; see the [ROS Server docs](ros_server_plugin.md) for its content. `copy_gen` copies the three packages.
 
 `config/<robot>_controller.yaml` has the controller type in the controller manager's section and in the controller's own, so it works loaded into the controller manager or with `spawner <robot>_controller -p <file>`. Sizes (`n`, `N`, size of `par_REG`) and the joint names are compile-time constants of the package: the code uses fixed-size Eigen types.
 
