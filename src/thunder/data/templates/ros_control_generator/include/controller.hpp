@@ -39,7 +39,6 @@ namespace <PACKAGE> {
 constexpr int kNdof = <NDOF>;            // joints (size of q)
 constexpr int kNumNodes = <NUM_NODES>;   // Thunder nodes: par_REG has 10 parameters per node
 constexpr int kNpar = <NPAR>;            // size of par_REG
-constexpr int kMaxPoints = 256;          // waypoints per trajectory
 constexpr int kZeroEffortCycles = 100;   // cycles of exactly zero effort state, with a non-zero command, before warning
 inline const std::array<const char *, kNdof> kJointNames = {<JOINT_NAMES>};
 // model services and topics (ros_control_generator: services, topics, topics_frequency)
@@ -54,7 +53,7 @@ using VecPar = Vector<kNpar>;
 using Reg = Regressor<kNdof, kNpar>;
 using State = JointState<kNdof>;
 using Limits = JointLimits<kNdof>;
-using Traj = Trajectory<kNdof, kMaxPoints>;
+using Traj = Trajectory<kNdof>;
 
 using CallbackReturn = controller_interface::CallbackReturn;
 
@@ -130,7 +129,7 @@ private:
 
   // --- trajectory hand-over: callback -> loop --- //
   realtime_tools::RealtimeBuffer<Traj> trajectory_buffer_;
-  Traj incoming_;                        // filled by build_trajectory() (member: it is large)
+  Traj incoming_;                        // filled by build_trajectory() (member: its vectors keep their capacity)
   double incoming_start_time_ = 0.0;     // its time when built [s], for the log
   std::string incoming_warning_;         // accelerations it will have clamped, for the log
   std::uint64_t next_id_ = 0;

@@ -239,7 +239,8 @@ CallbackReturn MactController::on_configure(const rclcpp_lifecycle::State &)
     },
     [this](const std::shared_ptr<GoalHandle> goal) {
       if (goal != active_goal_) {return rclcpp_action::CancelResponse::REJECT;}
-      incoming_.size = 0;   // stop; check_goal() reports the cancel
+      incoming_.points.clear();   // stop; check_goal() reports the cancel
+      incoming_.times.clear();
       hand_over();
       return rclcpp_action::CancelResponse::ACCEPT;
     },
@@ -402,7 +403,7 @@ controller_interface::return_type MactController::update(const rclcpp::Time & ti
     trajectory_origin_ns_ = trajectory.stamp_ns != 0 ? trajectory.stamp_ns : now_ns;
     segment_start_ = reference_;
     segment_start_time_ = 1e-9 * static_cast<double>(now_ns - trajectory_origin_ns_);
-    following_ = trajectory.size > 0;
+    following_ = trajectory.size() > 0;
     if (!following_) {reference_.dq.setZero(); reference_.ddq.setZero();}   // stop: hold the reference position
   }
   const double t = 1e-9 * static_cast<double>(now_ns - trajectory_origin_ns_);   // on the trajectory's time [s]
@@ -426,7 +427,7 @@ controller_interface::return_type MactController::update(const rclcpp::Time & ti
   // --- outcome of the trajectory, for its action goal: after the last waypoint, within the goal tolerances
   //     (success) or past goal_time_tolerance (failure). Reported once; check_goal() reads it. --- //
   if (following_ && finished_id_.load(std::memory_order_relaxed) != active_id_) {
-    const double late = t - trajectory.times[trajectory.size - 1];
+    const double late = t - trajectory.times.back();
     const bool reached = late >= 0.0 && within_goal_tolerance(trajectory, e, e_dot);
     if (reached || (trajectory.goal_time_tolerance > 0.0 && late > trajectory.goal_time_tolerance)) {
       goal_reached_.store(reached, std::memory_order_relaxed);
@@ -588,8 +589,8 @@ bool MactController::build_trajectory(const trajectory_msgs::msg::JointTrajector
   }
 
   const int num_points = static_cast<int>(msg.points.size());
-  if (num_points < 1 || num_points > kMaxPoints) {
-    reason = "it needs 1 to " + std::to_string(kMaxPoints) + " points, it has " + std::to_string(num_points);
+  if (num_points < 1) {
+    reason = "it has no points";
     return false;
   }
   if (static_cast<int>(msg.joint_names.size()) != kNdof) {
@@ -605,6 +606,8 @@ bool MactController::build_trajectory(const trajectory_msgs::msg::JointTrajector
 
   // A first point at time_from_start 0 is the start state (MoveIt sends the measured one): the reference
   // starts there, as in joint_trajectory_controller. To start from the current reference, send it as that point.
+  incoming_.points.resize(num_points);   // outside the loop: allocates only when it grows
+  incoming_.times.resize(num_points);
   double previous_time = 0.0;
   bool velocities_given = false;
   for (int k = 0; k < num_points; ++k) {
@@ -632,14 +635,13 @@ bool MactController::build_trajectory(const trajectory_msgs::msg::JointTrajector
     }
     incoming_.times[k] = t;
   }
-  incoming_.size = num_points;
 
   // Times count from header.stamp, or from the cycle that takes the trajectory when it is zero
   // (as joint_trajectory_controller).
   incoming_.stamp_ns = rclcpp::Time(msg.header.stamp).nanoseconds();
   incoming_start_time_ = incoming_.stamp_ns == 0 ? 0.0 : 1e-9 * static_cast<double>(now_ns - incoming_.stamp_ns);
-  if (incoming_start_time_ >= incoming_.times[incoming_.size - 1]) {
-    reason = "it ends in the past (" + std::to_string(incoming_start_time_ - incoming_.times[incoming_.size - 1]) + " s ago)";
+  if (incoming_start_time_ >= incoming_.times.back()) {
+    reason = "it ends in the past (" + std::to_string(incoming_start_time_ - incoming_.times.back()) + " s ago)";
     return false;
   }
 
@@ -663,18 +665,18 @@ void MactController::hand_over()
   const auto logger = get_node()->get_logger();
   incoming_.id = ++next_id_;
   trajectory_buffer_.writeFromNonRT(incoming_);
-  if (incoming_.size > 0 && !incoming_warning_.empty()) {RCLCPP_WARN(logger, "Trajectory: %s", incoming_warning_.c_str());}
-  if (incoming_.size == 0) {
+  if (incoming_.size() > 0 && !incoming_warning_.empty()) {RCLCPP_WARN(logger, "Trajectory: %s", incoming_warning_.c_str());}
+  if (incoming_.size() == 0) {
     RCLCPP_INFO(logger, "Stop: the reference holds its position");
   } else if (incoming_.times[0] == 0.0 && incoming_start_time_ == 0.0) {
-    RCLCPP_INFO(logger, "Trajectory accepted: %d points from its start state, last in %.3f s", incoming_.size,
-      incoming_.times[incoming_.size - 1]);
+    RCLCPP_INFO(logger, "Trajectory accepted: %d points from its start state, last in %.3f s", incoming_.size(),
+      incoming_.times.back());
   } else if (incoming_start_time_ >= incoming_.times[0]) {
     RCLCPP_WARN(logger, "Trajectory accepted, but its first point is %.3f s in the past: the reference jumps onto it",
       incoming_start_time_ - incoming_.times[0]);
   } else {
-    RCLCPP_INFO(logger, "Trajectory accepted: %d points, first point in %.3f s, last in %.3f s", incoming_.size,
-      incoming_.times[0] - incoming_start_time_, incoming_.times[incoming_.size - 1] - incoming_start_time_);
+    RCLCPP_INFO(logger, "Trajectory accepted: %d points, first point in %.3f s, last in %.3f s", incoming_.size(),
+      incoming_.times[0] - incoming_start_time_, incoming_.times.back() - incoming_start_time_);
   }
 }
 

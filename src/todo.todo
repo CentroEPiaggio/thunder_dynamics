@@ -68,7 +68,11 @@ thunder:
 	symbolic selectivity:
 		- if symb is not present default is 0 for parameters and 1 for variables
 		☐ check problem on some parameters, if symb: exists in conf and there are no values (example: D_order:0, symb:[0]). Have to robustify!
+	control:
+		☐ separate control and ros, control_builder can chose between different controllers
+		☐ filters and memory for ilc
 	ROS:
+		☐ use the control builder for the control action, do not implement twice (when it is ready)
 		☐ add all robot parameters as ros_parameters?
 		☐ all robot parameters are in one ros_parameter.
 		☐ control plugin check also for robot parameters, should thunder_robot check for them?

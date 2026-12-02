@@ -48,8 +48,9 @@ TEST(Quintic, DerivativesAreConsistent)
 
 TEST(Trajectory, SampleIsContinuousAndHoldsAtTheEnd)
 {
-  Trajectory<2, 4> trajectory;
-  trajectory.size = 2;
+  Trajectory<2> trajectory;
+  trajectory.points.resize(2);
+  trajectory.times.resize(2);
   trajectory.points[0] = state(0.5, 0.2, 0.0);
   trajectory.points[1] = state(1.0, 0.3, 0.0);
   trajectory.times[0] = 1.0;
@@ -68,8 +69,9 @@ TEST(Trajectory, SampleIsContinuousAndHoldsAtTheEnd)
 
 TEST(Trajectory, LimitCheck)
 {
-  Trajectory<2, 4> trajectory;
-  trajectory.size = 1;
+  Trajectory<2> trajectory;
+  trajectory.points.resize(1);
+  trajectory.times.resize(1);
   trajectory.points[0] = state(1.0, 0.0, 0.0);
   trajectory.times[0] = 1.0;
   const JointState<2> start = state(0.0, 0.0, 0.0);
@@ -103,8 +105,9 @@ TEST(Trajectory, LimitCheck)
 TEST(Trajectory, StampInThePast)
 {
   // the trajectory is taken 0.4 s after its stamp: the first segment runs from 0.4 s to 1 s
-  Trajectory<2, 4> trajectory;
-  trajectory.size = 2;
+  Trajectory<2> trajectory;
+  trajectory.points.resize(2);
+  trajectory.times.resize(2);
   trajectory.points[0] = state(0.5, 0.0, 0.0);
   trajectory.points[1] = state(1.0, 0.0, 0.0);
   trajectory.times[0] = 1.0;
@@ -123,8 +126,9 @@ TEST(Trajectory, StampInThePast)
 
 TEST(Trajectory, FirstPointPastJumpsOntoTheTrajectory)
 {
-  Trajectory<2, 4> trajectory;
-  trajectory.size = 2;
+  Trajectory<2> trajectory;
+  trajectory.points.resize(2);
+  trajectory.times.resize(2);
   trajectory.points[0] = state(0.5, 0.0, 0.0);
   trajectory.points[1] = state(1.0, 0.0, 0.0);
   trajectory.times[0] = 1.0;
@@ -149,8 +153,9 @@ TEST(Trajectory, FirstPointPastJumpsOntoTheTrajectory)
 TEST(CubicSpline, StraightLineIsExact)
 {
   // q = 0.5 t at uneven times, from a start already moving with it: dq = 0.5, ddq = 0 everywhere
-  Trajectory<2, 8> trajectory;
-  trajectory.size = 4;
+  Trajectory<2> trajectory;
+  trajectory.points.resize(4);
+  trajectory.times.resize(4);
   const double times[4] = {0.1, 0.35, 0.4, 1.0};
   for (int k = 0; k < 4; ++k) {
     trajectory.times[k] = times[k];
@@ -174,8 +179,9 @@ TEST(CubicSpline, DenseWaypointsFollowTheCurve)
   // q = 0.5 sin(pi t) every 10 ms, positions only: the sampled reference has the curve's velocity and acceleration
   // (zero velocities at the waypoints would give |ddq_d| of hundreds of rad/s^2)
   constexpr int kPoints = 200;
-  Trajectory<2, kPoints> trajectory;
-  trajectory.size = kPoints;
+  Trajectory<2> trajectory;
+  trajectory.points.resize(kPoints);
+  trajectory.times.resize(kPoints);
   for (int k = 0; k < kPoints; ++k) {
     trajectory.times[k] = 0.01 * (k + 1);
     trajectory.points[k] = state(0.5 * std::sin(M_PI * trajectory.times[k]), 0.0, 0.0);
@@ -195,8 +201,9 @@ TEST(CubicSpline, DenseWaypointsFollowTheCurve)
 TEST(CubicSpline, OnePointFromTheReference)
 {
   // one waypoint ahead: from the reference (moving) to the waypoint, arriving with zero acceleration
-  Trajectory<2, 4> trajectory;
-  trajectory.size = 1;
+  Trajectory<2> trajectory;
+  trajectory.points.resize(1);
+  trajectory.times.resize(1);
   trajectory.times[0] = 0.5;
   trajectory.points[0] = state(1.0, 0.0, 0.0);
   const JointState<2> start = state(0.2, 0.4, 0.0);

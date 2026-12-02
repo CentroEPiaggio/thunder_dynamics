@@ -15,6 +15,7 @@
    get_M, get_q, the G topic rate, set_par_REG reaches the estimate, set_q_max reaches the trajectory check.
 11. accelerations above ddq_max (10 rad/s^2 in the example) are accepted and clamped: 0.3 rad in 0.35 s
    (peak 14.1 rad/s^2, 1.6 rad/s): max |ddq_d| must stay at 10, the reference must reach the target.
+12. a goal with 1000 points (5 s every 5 ms, positions and velocities; no fixed capacity any more).
 Phases 1-6 and 8 give zero velocities at the waypoints (positions only would get the spline, which does not stop).
 Prints the tracking error of each phase.
 """
@@ -285,6 +286,20 @@ def main():
     node.phase('11. 0.3 rad in 0.35 s, ddq above the limit, + 0.65 s hold', 1.0)
     print(f'    max |ddq_d| [rad/s^2] {np.abs(np.array(node.accelerations)).max():.3f} (limit 10, unclamped 14.1); '
           f'reference - target at the end [rad] {np.abs(np.array(node.state.reference.positions) - target).max():.1e}')
+
+    # 12. long trajectory
+    start = np.array(node.state.reference.positions)
+    sign = np.where(start > q0 + 1e-3, -1.0, 1.0)
+    times = np.linspace(0.0, 5.0, 1000)
+    path = [(start + sign * 0.1 * (1 - np.cos(2 * np.pi * t / 5.0)), sign * 0.1 * 2 * np.pi / 5.0 * np.sin(2 * np.pi * t / 5.0), t)
+            for t in times]
+    sent = time.monotonic()
+    handle, _ = node.send_goal(path)
+    print(f'12. 1000-point goal: {"accepted" if handle else "REJECTED"} after {time.monotonic() - sent:.3f} s (build and limit check)')
+    if handle:
+        outcome = node.result(handle, 15.0)
+        print('    no result (timeout)' if outcome is None else
+              f'    {names.get(outcome[0], outcome[0])}, error_code {outcome[1]}, result after {outcome[3]:.2f} s (expected SUCCEEDED, about 5 s)')
     rclpy.shutdown()
 
 

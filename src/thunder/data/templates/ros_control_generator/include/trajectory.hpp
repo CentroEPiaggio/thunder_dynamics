@@ -15,11 +15,11 @@
 
 #pragma once
 
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include <Eigen/Core>
 
@@ -43,17 +43,17 @@ struct JointLimits
   Eigen::Matrix<double, N, 1> ddq_max = Eigen::Matrix<double, N, 1>::Zero();
 };
 
-/// Waypoints in the controller's joint order. Fixed capacity: no dynamic memory
-/// (the callback copies it into the hand-over buffer, the loop swaps pointers).
-template<int N, int MaxPoints>
+/// Waypoints in the controller's joint order, any number. The vectors are filled and copied outside the
+/// control loop (callback, RealtimeBuffer::writeFromNonRT); the loop only swaps pointers and reads them.
+template<int N>
 struct Trajectory
 {
   using Vec = Eigen::Matrix<double, N, 1>;
   std::uint64_t id = 0;                     ///< 0: no trajectory
   std::int64_t stamp_ns = 0;                ///< start of the times [ns, controller clock]; 0: the cycle that takes it
-  int size = 0;                             ///< number of waypoints; 0: stop
-  std::array<JointState<N>, MaxPoints> points;
-  std::array<double, MaxPoints> times{};    ///< time from the start [s], increasing, times[0] > 0
+  std::vector<JointState<N>> points;        ///< no waypoints: stop
+  std::vector<double> times;                ///< time from the start [s], increasing
+  int size() const {return static_cast<int>(points.size());}
   // Goal check after the last waypoint (FollowJointTrajectory); a tolerance <= 0 is not checked
   Vec goal_position_tolerance = Vec::Zero();
   Vec goal_velocity_tolerance = Vec::Zero();
@@ -61,9 +61,9 @@ struct Trajectory
 };
 
 /// After the last waypoint: whether the tracking error is within the goal tolerances.
-template<int N, int M>
+template<int N>
 bool within_goal_tolerance(
-  const Trajectory<N, M> & trajectory, const Eigen::Matrix<double, N, 1> & e,
+  const Trajectory<N> & trajectory, const Eigen::Matrix<double, N, 1> & e,
   const Eigen::Matrix<double, N, 1> & e_dot)
 {
   for (int j = 0; j < N; ++j) {
@@ -95,10 +95,10 @@ JointState<N> quintic(const JointState<N> & a, const JointState<N> & b, double T
 }
 
 /// Desired state at time t (t >= t_start); start is the reference at t_start. Times from the start of the trajectory.
-template<int N, int M>
-JointState<N> sample(const Trajectory<N, M> & trajectory, const JointState<N> & start, double t_start, double t)
+template<int N>
+JointState<N> sample(const Trajectory<N> & trajectory, const JointState<N> & start, double t_start, double t)
 {
-  const int last = trajectory.size - 1;
+  const int last = trajectory.size() - 1;
   if (t >= trajectory.times[last]) {
     JointState<N> hold;
     hold.q = trajectory.points[last].q;
@@ -119,16 +119,16 @@ JointState<N> sample(const Trajectory<N, M> & trajectory, const JointState<N> & 
 /// - End: zero acceleration, velocity free (natural), so that a trajectory sent a few points at a time keeps
 ///   moving between messages. A sender that wants to stop gives the velocities.
 /// The quintic between two waypoints with these q, dq, ddq is the spline itself. Used by the trajectory callback,
-/// not by the control loop (about 20 KB of stack for 7 joints and 256 waypoints).
-template<int N, int M>
-void cubic_spline(Trajectory<N, M> & trajectory, const JointState<N> & start, double t_start)
+/// not by the control loop (it allocates).
+template<int N>
+void cubic_spline(Trajectory<N> & trajectory, const JointState<N> & start, double t_start)
 {
   using V = Eigen::Matrix<double, N, 1>;
   // Knots: start (only if the first waypoint is ahead), then the waypoints.
   const int first = t_start < trajectory.times[0] ? 1 : 0;
-  const int n = trajectory.size + first;
+  const int n = trajectory.size() + first;
   if (n < 2) {   // nothing to interpolate
-    for (int k = 0; k < trajectory.size; ++k) {trajectory.points[k].dq.setZero(); trajectory.points[k].ddq.setZero();}
+    for (int k = 0; k < trajectory.size(); ++k) {trajectory.points[k].dq.setZero(); trajectory.points[k].ddq.setZero();}
     return;
   }
   auto time = [&](int i) {return i < first ? t_start : trajectory.times[i - first];};
@@ -137,8 +137,8 @@ void cubic_spline(Trajectory<N, M> & trajectory, const JointState<N> & start, do
   auto slope = [&](int i) -> V {return (position(i + 1) - position(i)) / h(i);};
 
   // Tridiagonal system in the knot accelerations m: sub-diagonal a, diagonal b, super-diagonal c, right side d.
-  std::array<double, M + 1> a{}, b{}, c{};
-  std::array<V, M + 1> d;
+  std::vector<double> a(n, 0.0), b(n, 0.0), c(n, 0.0);
+  std::vector<V> d(n, V::Zero());
   if (first == 1) {   // velocity of start
     b[0] = 2.0 * h(0);
     c[0] = h(0);
@@ -181,34 +181,35 @@ constexpr int kLimitCheckSamples = 100;
 /// The first segment runs only if the first waypoint is still ahead (t_start < times[0]).
 /// Position and velocity limits reject the trajectory: false and the reason. Accelerations above ddq_max do not:
 /// the loop clamps the reference acceleration; `warning` then says where the largest one is (empty if none).
-template<int N, int M>
+template<int N>
 bool within_limits(
-  const Trajectory<N, M> & trajectory, const JointState<N> & start, double t_start,
+  const Trajectory<N> & trajectory, const JointState<N> & start, double t_start,
   const JointLimits<N> & limits, std::string & reason, std::string & warning)
 {
   double worst = 1.0;   // largest |ddq| / ddq_max found
   warning.clear();
-  for (int k = 0; k < trajectory.size; ++k) {
+  for (int k = 0; k < trajectory.size(); ++k) {
     if (k == 0 && t_start >= trajectory.times[0]) {continue;}
     const JointState<N> & from = (k == 0) ? start : trajectory.points[k - 1];
     const double t0 = (k == 0) ? t_start : trajectory.times[k - 1];
     const double T = trajectory.times[k] - t0;
     for (int i = 0; i <= kLimitCheckSamples; ++i) {
       const JointState<N> x = quintic(from, trajectory.points[k], T, T * i / kLimitCheckSamples);
-      const std::string where = "in segment " + std::to_string(k) + " at t = " +
-        std::to_string(t0 + T * i / kLimitCheckSamples) + " s";
+      auto where = [&]() {
+          return "in segment " + std::to_string(k) + " at t = " + std::to_string(t0 + T * i / kLimitCheckSamples) + " s";
+        };
       for (int j = 0; j < N; ++j) {
         const char * what = nullptr;
         if (x.q(j) < limits.q_min(j) || x.q(j) > limits.q_max(j)) {what = "position";}
         else if (std::abs(x.dq(j)) > limits.dq_max(j)) {what = "velocity";}
         if (what) {
-          reason = std::string(what) + " limit of joint " + std::to_string(j) + " exceeded " + where;
+          reason = std::string(what) + " limit of joint " + std::to_string(j) + " exceeded " + where();
           return false;
         }
         if (std::abs(x.ddq(j)) > worst * limits.ddq_max(j)) {
           worst = std::abs(x.ddq(j)) / limits.ddq_max(j);
           warning = "acceleration of joint " + std::to_string(j) + " up to " + std::to_string(std::abs(x.ddq(j))) +
-            " rad/s^2 " + where + " (limit " + std::to_string(limits.ddq_max(j)) + "): clamped";
+            " rad/s^2 " + where() + " (limit " + std::to_string(limits.ddq_max(j)) + "): clamped";
         }
       }
     }
