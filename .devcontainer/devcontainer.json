@@ -1,31 +1,15 @@
-// For format details, see https://aka.ms/devcontainer.json. For config options, see the
-// README at: https://github.com/devcontainers/templates/tree/main/src/cpp
+// For format details, see https://aka.ms/devcontainer.json.
+// Image and mounts: ../docker/docker-compose.yml (shared with the terminal scripts);
+// VS Code-only parts (container name, ~/.vscode-server): docker-compose.vscode.yml.
 {
-	// thunder_dev era pydev
 	"name": "thunder-C++",
-	"build": {
-		"context": "..",
-		"dockerfile": "Dockerfile",
-		"args": { "USERNAME": "thunder_dev", "UBUNTUVERSION": "22.04" }
-	},
+	"initializeCommand": "docker/env.bash && mkdir -p ~/.vscode-server",
+	"dockerComposeFile": ["../docker/docker-compose.yml", "docker-compose.vscode.yml"],
+	"service": "dev",
+	"workspaceFolder": "/workspace/${localWorkspaceFolderBasename}",
+	"shutdownAction": "stopCompose",
+	"overrideCommand": true,
 
-	// Features to add to the dev container. More info: https://containers.dev/features.
-	// "features": {},
-
-	"workspaceMount": "source=${localWorkspaceFolder},target=/home/thunder_dev/thunder_dynamics,type=bind,consistency=cached", 
-	"workspaceFolder": "/home/thunder_dev/thunder_dynamics",
-
-	"mounts": [
-		{"source":"${localWorkspaceFolder}/.devcontainer/commandhistory","target":"/commandhistory","type":"bind"}
-	],
-
-	// Use 'forwardPorts' to make a list of ports inside the container available locally.
-	// "forwardPorts": [],
-
-	// Use 'postCreateCommand' to run commands after the container is created.
-	"postCreateCommand": "mkdir -p .devcontainer/commandhistory && cd .devcontainer/commandhistory && sudo chmod 777 -R . && touch .bash_history",
-
-	// Configure tool-specific properties.
 	"customizations": {
 		"vscode": {
 			"extensions": [
@@ -37,15 +21,5 @@
 				"twxs.cmake"
 			]
 		}
-	},
-
-	"remoteUser": "thunder_dev",
-	"containerUser": "thunder_dev",
-	"updateRemoteUserUID": true,
-
-	"containerEnv": {
-		"SHELL": "/bin/bash"
-	},
-
-	"runArgs": ["--name","thunder_ws", "--user=thunder_dev", "--network=host"]
+	}
 }

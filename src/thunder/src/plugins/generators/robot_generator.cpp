@@ -159,21 +159,26 @@ namespace thunder_ns {
 			robot->save_conf(conf_file);
 			robot->save_par(par_file);
 
-			// thunder_robot path
+			// thunder_robot path: the repository is three levels above src/thunder/build,
+			// otherwise the workspace of the container ($WORKSPACE, set by docker/docker-compose.yml)
 			string COPY_PREFIX;
+			const char* workspace = std::getenv("WORKSPACE");
 			if (currentPath.filename() == "build") { // last directory name
 				COPY_PREFIX = currentPath/"../../../";
-			} else {
-				COPY_PREFIX = "/home/thunder_dev/thunder_dynamics/";
+			} else if (workspace != nullptr) {
+				COPY_PREFIX = string(workspace) + "/";
 			}
 			string PATH_COPY_H = COPY_PREFIX + "src/thunder_robot_test/include/";
 			string PATH_COPY_CPP = COPY_PREFIX + "src/thunder_robot_test/src/";
 			string PATH_COPY_YAML = COPY_PREFIX + "src/thunder_robot_test/robots/";
-			
+
 			// --- copy generated files in thunder_robot project --- //
 			if(COPY_GEN){
-				copy_to(robot_name, absolutePath, PATH_COPY_YAML, PATH_COPY_YAML, PATH_COPY_H, PATH_COPY_CPP);
-				debug_log("Copied to thunder_robot_test", VERB_INFO);
+				if (COPY_PREFIX.empty() || !std::filesystem::is_directory(COPY_PREFIX + "src/thunder_robot_test")) {
+					debug_log("copy_gen skipped: src/thunder_robot_test not found (run from src/thunder/build or set WORKSPACE)", VERB_INFO);
+				} else if (copy_to(robot_name, absolutePath, PATH_COPY_YAML, PATH_COPY_YAML, PATH_COPY_H, PATH_COPY_CPP)) {
+					debug_log("Copied to thunder_robot_test", VERB_INFO);
+				}
 			}
 		}
 	}

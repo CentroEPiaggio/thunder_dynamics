@@ -1,7 +1,6 @@
 general:
 	☐ properties of robot should be static! They cannot change between istances.
 	☐ check all the functions that does not change the class should be const (e.g. size())
-	☐ if thunder is not executed into a container and there is the copy_gen flag, Some files could be created into "/home/thunder_dev/thunder_dynamics/"
 	☐ divide links and joints instead having one only element. kinematics creates joints, dynamics creates links and joint friction. joint has also the link child field.
 	☐ add way to save parameter not present in robot, like a function value (i.e. par_DYN if parameters are DH)
 	☐ delete boost dependency

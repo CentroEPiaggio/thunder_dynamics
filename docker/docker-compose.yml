@@ -1,0 +1,29 @@
+# Base compose file (nothing VS Code-specific). Use it through the scripts in the repository root, or:
+#   docker compose --project-name thunder_dynamics -f docker/docker-compose.yml ...
+# WS_DIR / WS_NAME / MYUID / MYGID come from docker/.env (written by docker/env.bash) or from the caller's
+# environment (the host command `thunder` sets WS_DIR to the current folder).
+x-common: &common
+  image: thunder_dynamics:latest
+  build:
+    context: ..                      # repository root: the image builds thunder from the sources
+    dockerfile: docker/Dockerfile
+    args: { MYUID: "${MYUID}", MYGID: "${MYGID}", USER: "${USER}" }
+  init: true                         # tini as PID 1: forwards signals, reaps zombies
+  network_mode: host
+  working_dir: /workspace/${WS_NAME}
+  environment:
+    - WORKSPACE=/workspace/${WS_NAME}
+    - HISTFILE=/commandhistory/.bash_history
+  volumes:
+    - ${WS_DIR}:/workspace/${WS_NAME}
+    - ./commandhistory:/commandhistory
+
+services:
+  dev:                               # throw-away shell, host command `thunder`, and VS Code
+    <<: *common
+    command: [ "bash" ]
+  dev-permanent:                     # ./run.bash -p
+    <<: *common
+    container_name: thunder_dynamics_dev
+    profiles: [ permanent ]          # a bare `compose up` ignores it
+    entrypoint: [ "sleep", "infinity" ]
