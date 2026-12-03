@@ -5,6 +5,19 @@ All notable changes to Thunder Dynamics are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.2.4] - 2026-12-03
+### Features
+- Host command `thunder`, installed with `./install.sh` in `~/.local/bin`: it runs the `thunder` of the Docker image from any folder, in a throw-away container.
+- Docker scripts in the repository root: `build.bash` (builds the image `thunder_dynamics:latest`), `run.bash` (throw-away shell or command, or with `-p`/`-r` the permanent container `thunder_dynamics_dev`), `attach.bash`, `stop.bash`. Each prints its help with `-h`.
+
+### Changed
+- Docker setup moved from `.devcontainer/` to `docker/` (`Dockerfile`, `docker-compose.yml`, `entrypoint.sh`)..
+- The repository is mounted at `/workspace` (also in `$WORKSPACE`) instead of `/home/thunder_dev/thunder_dynamics`.
+- Docker image: smaller (`--no-install-recommends`, only header-only Boost, dependency sources and build folders removed after install).
+- `robot_generator` and `ros_server_generator`: `copy_gen` finds the repository at `$WORKSPACE` instead of `/home/thunder_dev/thunder_dynamics`.
+- VS Code `launch.json` and `tasks.json` use `${workspaceFolder}` instead of the fixed container path.
+- Bash history of the containers moved to `docker/commandhistory/` (git-ignored).
+
 ## [v1.2.3] - 2026-10-16
 ### Features
 - `dyn_builder`: `M`, `Cdq`, `G` by recursive Newton-Euler (RNEA) or composite rigid body algorithm (CRBA), besides Lagrange, selected with `dynamics_method` (`auto`, `rnea`, `crba`, `lagrange`). `auto` takes the cheapest expression.
@@ -67,3 +80,4 @@ Starting point of the changelog. First release of the plugin architecture:
 [v1.0.2]: https://github.com/CentroEPiaggio/thunder_dynamics/releases/tag/v1.0.2
 [v1.1.2]: https://github.com/CentroEPiaggio/thunder_dynamics/releases/tag/v1.1.2
 [v1.2.3]: https://github.com/CentroEPiaggio/thunder_dynamics/releases/tag/v1.2.3
+[v1.2.4]: https://github.com/CentroEPiaggio/thunder_dynamics/releases/tag/v1.2.4
