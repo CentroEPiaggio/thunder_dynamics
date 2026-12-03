@@ -1,6 +1,6 @@
 # Thunder Dynamics image. Build context: the repository root (see docker/docker-compose.yml),
 # files excluded from the context: docker/Dockerfile.dockerignore. Build with ./build.bash.
-# No host path is written into the image: the workspace is mounted at run time (/workspace/<folder>).
+# No host path is written into the image: the workspace is mounted at run time at /workspace.
 FROM ubuntu:22.04
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -73,8 +73,17 @@ RUN groupadd --gid ${MYGID} ${USER} \
 
 # Persistent bash history: HISTFILE=/commandhistory/.bash_history is set in docker-compose.yml,
 # where /commandhistory is mounted from docker/commandhistory
-RUN mkdir -p /commandhistory && chown ${USER}:${USER} /commandhistory \
-    && echo "export PROMPT_COMMAND='history -a'" >> /home/${USER}/.bashrc
+RUN mkdir -p /commandhistory && chown ${USER}:${USER} /commandhistory
+
+# Prompt "[THUNDER] user@host:<path>$ ": the default Ubuntu prompt (user@host green, path blue) with the label
+# THUNDER in blue in front. Appended last, so it replaces the prompt of the default .bashrc and is colored on
+# every terminal. host is the host's name with network_mode: host (docker-compose.yml).
+RUN cat >> /home/${USER}/.bashrc <<'EOF'
+
+# --- thunder_dynamics container ---
+export PROMPT_COMMAND='history -a'
+PS1='[\[\033[01;34m\]THUNDER\[\033[00m\]] \[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '
+EOF
 
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod 755 /entrypoint.sh

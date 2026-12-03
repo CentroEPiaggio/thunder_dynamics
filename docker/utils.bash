@@ -1,9 +1,10 @@
 # Shared by build.bash, run.bash, attach.bash, stop.bash, install.sh (sourced, not executed).
+# install.sh copies IMAGE and CMD_NAME into the generated command: re-run it if they change.
 PROJ=thunder_dynamics; IMAGE=thunder_dynamics:latest; CMD_NAME=thunder
 NAME_TERMINAL=${PROJ}_dev; NAME_CODE=${PROJ}_code
 DOCKER_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")           # works through symlinks
 ROOT_DIR=$(dirname "$DOCKER_DIR")
-export WS_DIR=${WS_DIR:-$ROOT_DIR}; export WS_NAME=$(basename "$WS_DIR")   # caller may override WS_DIR
+export WS_DIR=${WS_DIR:-$ROOT_DIR}                                    # caller may override WS_DIR
 export MYUID=$(id -u) MYGID=$(id -g)
 YELLOW='\e[33m'; RED='\e[31m'; RESET='\e[0m'
 # -h/--help: print the comment block at the top of the script given ($0).

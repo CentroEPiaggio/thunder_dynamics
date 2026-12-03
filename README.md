@@ -198,9 +198,15 @@ Build the image once (it compiles the dependencies and installs `thunder` from t
 ./install.sh            # writes ~/.local/bin/thunder (~/.local/bin must be in PATH)
 cd ~/my_robots && thunder gen RRR/RRR.yaml
 ```
-Each call runs in a throw-away container with the current folder mounted at `/workspace/<folder name>`, so
-paths must be inside that folder (no `../` or absolute host paths). It runs the `thunder` installed in the
-image: after changing the sources, run `./build.bash` again.
+Each call runs in a throw-away container with the current folder mounted at its own path, as on the host: paths
+must be inside that folder (no `../`; absolute paths inside it work), the output (`<robot>_generatedFiles/`) is
+written there and the paths stored in the generated files are valid on the host. From a folder that would cover
+part of the container (system folders such as `/usr`, your home folder itself or `/home`), it is mounted at
+`/workspace/<folder name>` instead, with a warning.
+It runs the `thunder` installed in the image: after changing the sources, run `./build.bash` again. The command
+depends only on the image, so it keeps working if this repository is moved.
+`thunder` alone (no arguments) opens a shell in one throw-away container on the current folder: run `thunder`
+there as many times as needed (e.g. for many robots) without starting a container each time; `exit` removes it.
 
 **Development in VS Code.** Open the repository and run **Dev Containers: Reopen in Container**
 (container `thunder_dynamics_code`, stopped when the window closes).
@@ -215,7 +221,8 @@ image: after changing the sources, run `./build.bash` again.
 | `./attach.bash [-t\|-c]` | shell in the running terminal (`-t`) or VS Code (`-c`) container |
 | `./stop.bash [-c] [-d]` | stop the terminal (or VS Code, `-c`) container; `-d` also removes it |
 
-Every script prints its help with `-h`. The repository is mounted at `/workspace/thunder_dynamics` (also in `$WORKSPACE`).
+Every script prints its help with `-h`. The repository is mounted at `/workspace` (also in `$WORKSPACE`), whatever
+its name or location on the host, so `build/` folders stay valid if it is moved or renamed.
 
 Notes:
 - After `./build.bash`, existing containers keep the old image: recreate them with `./run.bash -r` or

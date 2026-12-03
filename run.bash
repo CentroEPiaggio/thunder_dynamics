@@ -2,7 +2,7 @@
 # Usage: ./run.bash [-p|-r] [service] [-- command...]
 #
 # Starts a container from the image thunder_dynamics:latest (build it with ./build.bash) with the
-# workspace mounted at /workspace/<folder name>, and opens a shell (or runs the command after --).
+# workspace mounted at /workspace, and opens a shell (or runs the command after --).
 #
 # Options:
 #   (none)        throw-away container, removed on exit

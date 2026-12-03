@@ -6,7 +6,7 @@
 	"initializeCommand": "docker/env.bash && mkdir -p ~/.vscode-server",
 	"dockerComposeFile": ["../docker/docker-compose.yml", "docker-compose.vscode.yml"],
 	"service": "dev",
-	"workspaceFolder": "/workspace/${localWorkspaceFolderBasename}",
+	"workspaceFolder": "/workspace",
 	"shutdownAction": "stopCompose",
 	"overrideCommand": true,
 

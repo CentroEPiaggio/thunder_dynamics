@@ -3,4 +3,4 @@
 # Run by build.bash, run.bash and VS Code (initializeCommand).
 DIR=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$DIR")
 mkdir -p "$DIR/commandhistory"
-printf 'MYUID=%s\nMYGID=%s\nWS_DIR=%s\nWS_NAME=%s\n' "$(id -u)" "$(id -g)" "$ROOT" "$(basename "$ROOT")" > "$DIR/.env"
+printf 'MYUID=%s\nMYGID=%s\nWS_DIR=%s\n' "$(id -u)" "$(id -g)" "$ROOT" > "$DIR/.env"
