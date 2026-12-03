@@ -1,4 +1,4 @@
-# ⚡ Thunder Dynamics (v1.2.3)
+# ⚡ Thunder Dynamics (v1.2.4)
 
 Thunder Dynamics is a modular C++ and Python framework for generating fast, optimized code for robot kinematics and dynamics computations. It uses [CasADi](https://web.casadi.org/) for symbolic differentiation and code generation, providing high-performance C++ libraries and Python bindings for control and simulation. It can be easily expanded and customized through a plugin architecture.
 
@@ -188,8 +188,49 @@ The same masks can also be embedded directly in the URDF (used if YAML does not 
 ## 📦 Installation & Setup
 
 ### Docker (Recommended)
-1. Open repository in **VS Code**.
-2. Run command **Dev Containers: Reopen in Container**.
+Build the image once (it compiles the dependencies and installs `thunder` from the current sources):
+```bash
+./build.bash
+```
+
+**`thunder` from any folder.** Install the host command once:
+```bash
+./install.sh            # writes ~/.local/bin/thunder (~/.local/bin must be in PATH)
+cd ~/my_robots && thunder gen RRR/RRR.yaml
+```
+Each call runs in a throw-away container with the current folder mounted at its own path, as on the host: paths
+must be inside that folder (no `../`; absolute paths inside it work), the output (`<robot>_generatedFiles/`) is
+written there and the paths stored in the generated files are valid on the host. From a folder that would cover
+part of the container (system folders such as `/usr`, your home folder itself or `/home`), it is mounted at
+`/workspace/<folder name>` instead, with a warning.
+It runs the `thunder` installed in the image: after changing the sources, run `./build.bash` again. The command
+depends only on the image, so it keeps working if this repository is moved.
+`thunder` alone (no arguments) opens a shell in one throw-away container on the current folder: run `thunder`
+there as many times as needed (e.g. for many robots) without starting a container each time; `exit` removes it.
+
+**Development in VS Code.** Open the repository and run **Dev Containers: Reopen in Container**
+(container `thunder_dynamics_code`, stopped when the window closes).
+
+**Development from a terminal.**
+
+| Command | What it does |
+|---|---|
+| `./run.bash` | throw-away shell, removed on exit (`./run.bash -- <cmd>` runs a command) |
+| `./run.bash -p` | permanent container `thunder_dynamics_dev`: created once, reused, kept running after exit |
+| `./run.bash -r` | recreate `thunder_dynamics_dev` (e.g. after `./build.bash`) |
+| `./attach.bash [-t\|-c]` | shell in the running terminal (`-t`) or VS Code (`-c`) container |
+| `./stop.bash [-c] [-d]` | stop the terminal (or VS Code, `-c`) container; `-d` also removes it |
+
+Every script prints its help with `-h`. The repository is mounted at `/workspace` (also in `$WORKSPACE`), whatever
+its name or location on the host, so `build/` folders stay valid if it is moved or renamed.
+
+Notes:
+- After `./build.bash`, existing containers keep the old image: recreate them with `./run.bash -r` or
+  **Dev Containers: Rebuild Container**. Things installed by hand outside the workspace (e.g. `sudo make install`
+  from the `makeThunder` task) are lost on recreate: put permanent changes in `docker/Dockerfile`.
+- All containers share the workspace (`build/` folders): do not build in two of them at once. They use the
+  host network.
+- Background processes left in the permanent container keep running; `./stop.bash` ends them.
 
 
 

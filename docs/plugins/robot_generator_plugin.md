@@ -41,7 +41,7 @@ Everything is written to `<robot>_generatedFiles/`, in the working directory.
 
 The Python files are copied from the templates in `/usr/share/thunder_dynamics/templates/`, installed with thunder. With `gen_python`, `thunder_<robot>.cpp` also contains the pybind11 bindings of the class, compiled when `ENABLE_PYBIND11` is defined.
 
-`copy_gen` copies the C++ files and the two YAML files into `src/thunder_robot_test/` (`include/`, `src/`, `robots/`), to test the robot there. The repository is found three levels above the working directory when it is called `build`, and at `/home/thunder_dev/thunder_dynamics/` (the dev container) otherwise.
+`copy_gen` copies the C++ files and the two YAML files into `src/thunder_robot_test/` (`include/`, `src/`, `robots/`), to test the robot there. The repository is found three levels above the working directory when it is called `build`, and at `$WORKSPACE` (set in the Docker containers, see `docker/docker-compose.yml`) otherwise. If `src/thunder_robot_test/` is not found there, the copy is skipped.
 
 ## The `thunder_<robot>` class
 

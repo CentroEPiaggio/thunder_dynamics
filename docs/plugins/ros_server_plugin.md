@@ -23,8 +23,9 @@ ros_server_generator: # plugin configuration
 ```
 
 The package is written to `<robot>_generatedFiles/<robot>_server`. `copy_gen:
-true` also copies it to `src/thunder_ros_test/src/<robot>_server`, ready for a
-colcon build. Lowercase is enforced in the robot name to be a valid ROS 2 package-name prefix:
+true` also copies it to `$WORKSPACE/src/thunder_ros_test/src/<robot>_server`
+(`$WORKSPACE` is set in the Docker containers; the copy is skipped if that folder
+does not exist), ready for a colcon build. Lowercase is enforced in the robot name to be a valid ROS 2 package-name prefix:
 lowercase letters, digits, and underscores. The generated package contains
 `src/`, `include/`, `msg/`, `srv/`, `launch/`, `config/`, `CMakeLists.txt`, and `package.xml`.
 
