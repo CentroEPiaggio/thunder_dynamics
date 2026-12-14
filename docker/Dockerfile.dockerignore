@@ -1,0 +1,18 @@
+# Build context is the repository root; only the sources thunder needs go into the image.
+.git
+.devcontainer
+.vscode
+docker/.env
+docker/commandhistory
+**/build
+**/install
+**/log
+**/tmp
+**/bin
+**/__pycache__
+**/*generatedFiles
+**/*generatedTorchLib
+# projects that only receive generated files (copy_gen): not needed to build thunder
+src/thunder_robot_test
+src/thunder_control
+src/thunder_ros_test

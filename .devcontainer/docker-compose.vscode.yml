@@ -1,0 +1,6 @@
+# VS Code only (listed in devcontainer.json after ../docker/docker-compose.yml).
+services:
+  dev:
+    container_name: thunder_dynamics_code
+    volumes:
+      - /home/${USER}/.vscode-server:/home/${USER}/.vscode-server   # reuse server + extensions offline

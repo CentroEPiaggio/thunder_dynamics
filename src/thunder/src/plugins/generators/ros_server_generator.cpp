@@ -206,12 +206,16 @@ void ROSServerGenerator::generate(const std::shared_ptr<Robot> robot) {
     write_file(source_dir / (robot_name + "_server_node.cpp"), server_source(package_name, library_name, messages_name, robot_name, settings.frequency,
                settings.real_time, model_code, settings.inputs, robot->parameters));
 
-    if ((settings.copy_gen) && fs::exists("/home/thunder_dev/thunder_dynamics")) {
-        const fs::path workspace = fs::path("/home/thunder_dev/thunder_dynamics") / "src" / "thunder_ros_test" / "src";
-        fs::create_directories(workspace);
-        fs::copy(package_root, workspace / package_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-        fs::copy(output_root / library_name, workspace / library_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-        fs::copy(output_root / messages_name, workspace / messages_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    // $WORKSPACE is the repository inside the containers (docker/docker-compose.yml)
+    const char* workspace = std::getenv("WORKSPACE");
+    if (settings.copy_gen && workspace != nullptr && fs::is_directory(fs::path(workspace) / "src" / "thunder_ros_test")) {
+        const fs::path destination = fs::path(workspace) / "src" / "thunder_ros_test" / "src";
+        fs::create_directories(destination);
+        fs::copy(package_root, destination / package_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        fs::copy(output_root / library_name, destination / library_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        fs::copy(output_root / messages_name, destination / messages_name, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    } else if (settings.copy_gen) {
+        debug_log("copy_gen skipped: $WORKSPACE/src/thunder_ros_test not found", VERB_INFO);
     }
     debug_log("Generated ROS 2 package " + package_name, VERB_INFO);
 }
