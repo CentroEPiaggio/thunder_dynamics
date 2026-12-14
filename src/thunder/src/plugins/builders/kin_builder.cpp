@@ -194,7 +194,7 @@ namespace thunder_ns {
 			if (!robot->add_function("T_"+std::to_string(i), Ti[i], arg_list, "relative transformation from frame"+ std::to_string(i-1) +"to frame "+std::to_string(i))) return 0;
 			if (!robot->add_function("T_w_"+std::to_string(i), Twi[i], arg_list, "absolute transformation from frame world to frame "+std::to_string(i))) return 0;
 			if (jointsAvailable[i]) {
-				if (!robot->add_function("T_w_"+jointsName[i], Twi[i], arg_list, "absolute transformation from frame world to frame "+jointsName[i])) return 0;
+				if (!robot->add_function("T_w_"+identifier(jointsName[i]), Twi[i], arg_list, "absolute transformation from frame world to frame "+jointsName[i])) return 0;
 			}
 		}
 
@@ -276,8 +276,8 @@ namespace thunder_ns {
 			std::vector<std::string> arg_list = {"q", "par_KIN"};
 			if (!robot->add_function("J_"+std::to_string(i), J, arg_list, "Jacobian of frame "+std::to_string(i))) return 0;
 			if (jointsAvailable[i]){
-				if (!robot->add_function("J_"+jointsName[i], J, arg_list, "Jacobian of frame "+jointsName[i])) return 0;
-				if (!robot->add_function("J_"+jointsName[i]+"_pinv", damped_pinv(J, MU), arg_list, "Pseudo-Inverse of jacobian matrix of frame "+jointsName[i])) return 0;
+				if (!robot->add_function("J_"+identifier(jointsName[i]), J, arg_list, "Jacobian of frame "+jointsName[i])) return 0;
+				if (!robot->add_function("J_"+identifier(jointsName[i])+"_pinv", damped_pinv(J, MU), arg_list, "Pseudo-Inverse of jacobian matrix of frame "+jointsName[i])) return 0;
 			}
 			if (!jointsDerivatives[i]) continue;
 
@@ -291,9 +291,9 @@ namespace thunder_ns {
 			SX ddJ = SX::jtimes(dJ, q, dq) + SX::jtimes(dJ, dq, ddq);
 
 			arg_list = {"q", "dq", "par_KIN"};
-			if (!robot->add_function("J_"+jointsName[i]+"_dot", dJ, arg_list, "Time derivative of jacobian matrix of frame "+jointsName[i])) return 0;
+			if (!robot->add_function("J_"+identifier(jointsName[i])+"_dot", dJ, arg_list, "Time derivative of jacobian matrix of frame "+jointsName[i])) return 0;
 			arg_list = {"q", "dq", "ddq", "par_KIN"};
-			if (!robot->add_function("J_"+jointsName[i]+"_ddot", ddJ, arg_list, "Time second derivative of jacobian matrix of frame "+jointsName[i])) return 0;
+			if (!robot->add_function("J_"+identifier(jointsName[i])+"_ddot", ddJ, arg_list, "Time second derivative of jacobian matrix of frame "+jointsName[i])) return 0;
 		}
 
 		return 1;

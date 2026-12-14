@@ -65,6 +65,6 @@ These do not depend on `regressor_method`. They are added only when the correspo
 
 | Function | Arguments | Regressor of |
 | --- | --- | --- |
-| `reg_Jdq_<joint>`, `reg_JTw_<joint>` | `q, dq, par_KIN` / `q, w, par_KIN` | `J dq` and `Jᵀ w` w.r.t. the kinematic parameters, for each available joint |
+| `reg_Jdq_<joint>`, `reg_JTw_<joint>` | `q, dq, par_KIN` / `q, w, par_KIN` | `J dq` and `Jᵀ w` w.r.t. the kinematic parameters, for each available joint (`<joint>` as in `kin_builder`: `-` becomes `_`) |
 | `reg_dl` | `dq` | Link friction `dl`, if `Dl_order > 0`. Needs `dl` from `dyn_builder`, skipped with a warning otherwise |
 | `reg_k`, `reg_d`, `reg_dm`, `reg_Mm` | `q, x` / `dq, dx` / `dx` / `ddx` | Elastic joints: coupling stiffness, coupling damping, motor friction, motor inertia. Need the functions of `soft_builder`, skipped with a warning otherwise |

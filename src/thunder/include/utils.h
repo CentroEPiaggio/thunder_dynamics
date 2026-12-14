@@ -3,6 +3,7 @@
 
 #include <string>
 #include <any>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <sstream>
@@ -25,6 +26,13 @@ namespace thunder_ns{
 	}
 
 	constexpr double EPSILON = 1e-15; // numerical resolution, below is zero
+
+	// Frame names become part of function names (T_w_<frame>, J_<frame>, ...), which CasADi and the
+	// generated C++ need as identifiers: a character not allowed there ('-' in Flexiv link names) becomes '_'.
+	inline std::string identifier(std::string name){
+		for (char& c : name) if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') c = '_';
+		return name;
+	}
 
 	class Robot;
 

@@ -34,7 +34,7 @@ kin_builder:                  # plugin configuration, all keys optional
 | `J_<name>_ddot` | `q, dq, ddq, par_KIN` | Second time derivative of the Jacobian |
 | `J_<name>_pinv` | `q, par_KIN` | Damped pseudo-inverse of the Jacobian, ndof x 6 |
 
-`<i>` is the index of the frame, `<name>` its name. The functions with `<name>` exist only for the frames marked `available` (`T_w_<name>`, `J_<name>`, `J_<name>_pinv`) or `derivatives` (also `J_<name>_dot`, `J_<name>_ddot`; `derivatives` implies `available`). With `kin_loader` these are the `available` and `derivatives` keys of each joint. `urdf_loader` marks the end-effector frames, and `dh_loader` the last frame.
+`<i>` is the index of the frame, `<name>` its name, with every character that is not a letter, a digit or `_` replaced by `_`: function names must be identifiers for CasADi and the generated code. A frame `link-062951` gives `T_w_link_062951`. The functions with `<name>` exist only for the frames marked `available` (`T_w_<name>`, `J_<name>`, `J_<name>_pinv`) or `derivatives` (also `J_<name>_dot`, `J_<name>_ddot`; `derivatives` implies `available`). With `kin_loader` these are the `available` and `derivatives` keys of each joint. `urdf_loader` marks the end-effector frames, and `dh_loader` the last frame.
 
 As everywhere in thunder, only the symbolic entries of `par_KIN` are arguments of the generated functions. The numeric ones are constants in the expressions.
 

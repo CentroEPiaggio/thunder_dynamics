@@ -454,7 +454,7 @@ namespace thunder_ns {
 		// - cycle on available joints - //
 		for (int i=0; i<nj; i++) {
 			if (jointsAvailable[i]) {
-				string J_str = "J_"+jointsName[i];
+				string J_str = "J_"+identifier(jointsName[i]);
 				casadi::SX J = robot->get_model(J_str);
 				// std::cout <<"J: " << J << std::endl;
 
@@ -484,10 +484,10 @@ namespace thunder_ns {
 					std::vector<std::string> arg_list;
 					arg_list = {"q", "dq", "par_KIN"};
 					// std::cout << "par_list: " << par_symb << std::endl;
-					if (!robot->add_function("reg_Jdq_"+jointsName[i], reg_Jdq, arg_list, "Regressor matrix of the quantity J*dq of link "+jointsName[i])) return 0;
+					if (!robot->add_function("reg_Jdq_"+identifier(jointsName[i]), reg_Jdq, arg_list, "Regressor matrix of the quantity J*dq of link "+jointsName[i])) return 0;
 
 					arg_list = {"q", "w", "par_KIN"};
-					if (!robot->add_function("reg_JTw_"+jointsName[i], reg_JTw, arg_list, "Regressor matrix of the quantity J^T*w of link "+jointsName[i])) return 0;
+					if (!robot->add_function("reg_JTw_"+identifier(jointsName[i]), reg_JTw, arg_list, "Regressor matrix of the quantity J^T*w of link "+jointsName[i])) return 0;
 				}
 			}
 		}

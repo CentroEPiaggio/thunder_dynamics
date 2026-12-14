@@ -1,4 +1,6 @@
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -101,6 +103,35 @@ TEST(ThunderPipeline, TreeAndSerialKinematicsConsistency) {
         ASSERT_NE(serial_robot, nullptr) << "serial robot pointer is null";
         EXPECT_GE(serial_robot->get<int>("numJoints"), 4) << "serial robot should expose the full chain structure";
         check_serial_robot(serial_robot);
+    } catch (const std::exception& e) {
+        ADD_FAILURE() << "Unexpected exception: " << e.what();
+    }
+}
+
+// A '-' in a link name (Flexiv: Rizon4s-062951_flange) is not allowed in a function name: the frame keeps
+// its name, the functions use '_' (T_w_tool_0, J_tool_0).
+TEST(ThunderPipeline, LinkNameWithDash) {
+#ifndef THUNDER_SOURCE_DIR
+    GTEST_SKIP() << "THUNDER_SOURCE_DIR not defined.";
+#endif
+
+    try {
+        const fs::path fixtures = fs::path(THUNDER_SOURCE_DIR) / "src/thunder/tests/fixtures/urdf";
+        std::ifstream in(fixtures / "serial_chain.urdf");
+        std::stringstream text;
+        text << in.rdbuf();
+        std::string urdf = text.str();
+        for (size_t pos = urdf.find("tool0"); pos != std::string::npos; pos = urdf.find("tool0", pos)) urdf.replace(pos, 5, "tool-0");
+        const fs::path urdf_path = fs::temp_directory_path() / "thunder_serial_chain_dash.urdf";
+        std::ofstream(urdf_path) << urdf;
+
+        auto robot = load_robot_from_urdf(urdf_path, "serial_chain_dash");
+        fs::remove(urdf_path);
+        ASSERT_NE(robot, nullptr) << "robot pointer is null";
+        EXPECT_GE(index_of(robot->get<std::vector<std::string>>("jointsName"), "tool-0"), 0) << "the frame should keep the link name";
+        EXPECT_EQ(robot->functions.count("T_w_tool_0"), 1U) << "missing T_w_tool_0";
+        EXPECT_EQ(robot->functions.count("J_tool_0"), 1U) << "missing J_tool_0";
+        EXPECT_EQ(robot->functions.count("J_tool_0_pinv"), 1U) << "missing J_tool_0_pinv";
     } catch (const std::exception& e) {
         ADD_FAILURE() << "Unexpected exception: " << e.what();
     }
